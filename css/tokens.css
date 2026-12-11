@@ -1,0 +1,168 @@
+/* ==========================================================================
+   Design tokens — "Ledger" by day, "Vault" by night.
+   Primitive → semantic. Components only use semantic tokens.
+   ========================================================================== */
+
+:root {
+  /* primitives */
+  --green-950: #0A1311;
+  --green-920: #0F1A17;
+  --green-900: #102B25;
+  --green-850: #143630;
+  --green-800: #1A4239;
+  --green-600: #2E6A58;
+  --green-300: #9FD08B;
+  --green-200: #C4E5B5;
+  --green-100: #E3F1DB;
+  --ivory-50: #FBFAF6;
+  --ivory-100: #F5F3ED;
+  --ivory-200: #EEEBE2;
+  --ivory-300: #E2DED3;
+  --ivory-400: #CEC9BC;
+  --charcoal-900: #18201E;
+  --charcoal-700: #3F4946;
+  --charcoal-600: #5A6460;
+
+  /* type */
+  --font: 'IBM Plex Sans Arabic', 'IBM Plex Sans', 'Segoe UI', Tahoma, system-ui, sans-serif;
+  --fs-11: 0.6875rem;
+  --fs-12: 0.75rem;
+  --fs-13: 0.8125rem;
+  --fs-14: 0.875rem;
+  --fs-16: 1rem;
+  --fs-18: 1.125rem;
+  --fs-22: 1.375rem;
+  --fs-28: 1.75rem;
+  --fs-40: 2.5rem;
+  --fs-hero: clamp(2.5rem, 10.5vw, 3.75rem);
+  --lh-tight: 1.15;
+  --lh: 1.55;
+
+  /* spacing (4px grid) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-14: 56px;
+
+  /* shape */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+
+  /* motion */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 120ms;
+  --t: 160ms;
+  --t-slow: 240ms;
+
+  /* layout */
+  --nav-h: 64px;
+  --header-h: 56px;
+  --sidebar-w: 248px;
+  --content-max: 1120px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+}
+
+/* ---------- Light: "Ledger" ---------- */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: var(--ivory-100);
+  --surface: var(--ivory-50);
+  --surface-2: var(--ivory-200);
+  --surface-sunken: #ECE9E0;
+  --line: var(--ivory-300);
+  --line-strong: var(--ivory-400);
+  --ink: var(--charcoal-900);
+  --ink-2: var(--charcoal-700);
+  --ink-3: var(--charcoal-600);
+  --ink-inverse: var(--ivory-100);
+
+  --brand: var(--green-900);
+  --brand-hover: var(--green-850);
+  --on-brand: var(--ivory-100);
+  --on-brand-2: rgba(245, 243, 237, 0.74);
+  --accent: var(--green-200);
+  --accent-hover: #B4DCA2;
+  --on-accent: var(--green-900);
+  --accent-soft: var(--green-100);
+
+  --hero-bg: var(--green-900);
+  --hero-line: rgba(245, 243, 237, 0.14);
+
+  --pos: #1E7A4C;
+  --pos-soft: #E2F0E6;
+  --neg: #B0412D;
+  --neg-soft: #F6E4DE;
+  --warn: #8A5A0C;
+  --warn-soft: #F5EBD6;
+  --info: #1F5E7A;
+
+  --focus: #2E6A58;
+  --scrim: rgba(16, 24, 22, 0.42);
+  --shadow-float: 0 1px 0 rgba(16, 43, 37, 0.04), 0 16px 40px -12px rgba(16, 43, 37, 0.28);
+
+  --chart-line: var(--green-900);
+  --chart-fill: rgba(16, 43, 37, 0.08);
+  --chart-grid: var(--ivory-300);
+  --chart-muted: var(--ivory-400);
+  --chart-2: #9A7B3F;
+}
+
+/* ---------- Dark: "Vault" — designed, not inverted ---------- */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: var(--green-950);
+  --surface: var(--green-920);
+  --surface-2: #15231F;
+  --surface-sunken: #0C1714;
+  --line: #1E2F2A;
+  --line-strong: #2A3F39;
+  --ink: #ECEAE2;
+  --ink-2: #B4BEB9;
+  --ink-3: #8F9C96;
+  --ink-inverse: var(--green-950);
+
+  --brand: var(--green-200);
+  --brand-hover: #D3ECC7;
+  --on-brand: var(--green-900);
+  --on-brand-2: rgba(16, 43, 37, 0.72);
+  --accent: var(--green-200);
+  --accent-hover: #D3ECC7;
+  --on-accent: var(--green-900);
+  --accent-soft: #1A2E28;
+
+  --hero-bg: #12302A;
+  --hero-line: rgba(196, 229, 181, 0.16);
+
+  --pos: #86D3A4;
+  --pos-soft: #14302A;
+  --neg: #F0907A;
+  --neg-soft: #33201B;
+  --warn: #E6B865;
+  --warn-soft: #2E2615;
+  --info: #8CC3DB;
+
+  --focus: var(--green-200);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --shadow-float: 0 0 0 1px #1E2F2A, 0 20px 48px -12px rgba(0, 0, 0, 0.7);
+
+  --chart-line: var(--green-200);
+  --chart-fill: rgba(196, 229, 181, 0.1);
+  --chart-grid: #1E2F2A;
+  --chart-muted: #2E4640;
+  --chart-2: #D9B878;
+}
+
+/* Hero always uses ivory-on-green text in both themes */
+.hero {
+  --hero-ink: var(--ivory-100);
+  --hero-ink-2: rgba(245, 243, 237, 0.72);
+}

@@ -1,0 +1,12 @@
+# User data must never be committed
+*backup*.json
+pharmacy-accountant-*.json
+.tmp-*
+
+# Local tooling
+node_modules/
+.claude/settings.local.json
+*.log
+
+# Local editor/agent settings
+.claude/

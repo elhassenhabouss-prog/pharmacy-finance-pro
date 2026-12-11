@@ -12,6 +12,101 @@ export function bankEntryType(e) {
   return e.type === 'out' ? 'out' : 'in';
 }
 
+// What a bank movement represents, for the "total collections" indicator.
+//   in : sale (customer paid through the app — counts) | transfer (internal move between
+//        accounts — excluded) | cashDeposit (cash already counted in the cash box — excluded)
+//   out: withdrawal (money moved out — not a sale reversal, excluded) | refund (customer refund — subtracted)
+export const BANK_KINDS = { in: ['sale', 'transfer', 'cashDeposit'], out: ['withdrawal', 'refund'] };
+
+export function bankEntryKind(e) {
+  const type = bankEntryType(e);
+  return BANK_KINDS[type].includes(e.kind) ? e.kind : type === 'in' ? 'sale' : 'withdrawal';
+}
+
+/**
+ * Ids of probable duplicate entries: same app, date, type, kind and amount as an earlier entry.
+ * Entries are recorded as one daily total per app, so an identical second entry is almost always a
+ * double entry. The user can confirm a real one with `notDuplicate: true`.
+ */
+export function duplicateBankIds(entries) {
+  const seen = new Set();
+  const dup = new Set();
+  const sorted = [...entries].sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? -1 : (a.createdAt || '') > (b.createdAt || '') ? 1 : a.id < b.id ? -1 : 1));
+  for (const e of sorted) {
+    const k = [e.appId, e.date, bankEntryType(e), bankEntryKind(e), toCents(e.amount)].join('|');
+    if (seen.has(k) && !e.notDuplicate) dup.add(e.id);
+    seen.add(k);
+  }
+  return dup;
+}
+
+/**
+ * Bank sales that may be added to cash sales: sales − refunds, excluding internal transfers,
+ * cash deposits, withdrawals and probable duplicates. Returns cents-exact unit amounts.
+ */
+export function bankEligible(entries, from = null, to = null, dupIds = duplicateBankIds(entries)) {
+  let salesC = 0, refundsC = 0, transfersC = 0, depositsC = 0, withdrawalsC = 0, dupC = 0, dupCount = 0;
+  const byDate = new Map();
+  const byApp = new Map();
+  for (const e of entries) {
+    if (!inRange(e.date, from, to)) continue;
+    const c = toCents(e.amount);
+    if (dupIds.has(e.id)) { dupC += c; dupCount++; continue; }
+    const kind = bankEntryKind(e);
+    let eligible = 0;
+    if (kind === 'sale') { salesC += c; eligible = c; }
+    else if (kind === 'refund') { refundsC += c; eligible = -c; }
+    else if (kind === 'transfer') transfersC += c;
+    else if (kind === 'cashDeposit') depositsC += c;
+    else withdrawalsC += c;
+    if (eligible) {
+      byDate.set(e.date, (byDate.get(e.date) || 0) + eligible);
+      byApp.set(e.appId, (byApp.get(e.appId) || 0) + eligible);
+    }
+  }
+  const map = (m) => new Map([...m].map(([k, v]) => [k, fromCents(v)]));
+  return {
+    sales: fromCents(salesC),
+    refunds: fromCents(refundsC),
+    transfers: fromCents(transfersC),
+    cashDeposits: fromCents(depositsC),
+    withdrawals: fromCents(withdrawalsC),
+    duplicates: fromCents(dupC),
+    duplicateCount: dupCount,
+    excluded: fromCents(transfersC + depositsC + withdrawalsC + dupC),
+    eligible: fromCents(salesC - refundsC),
+    byDate: map(byDate),
+    byApp: map(byApp),
+  };
+}
+
+/**
+ * Total collections = cash sales (cash-box equation, unchanged) + eligible bank sales.
+ * Not a profit figure: expenses are already inside the cash equation and are not deducted again.
+ */
+export function grandTotal(records, entries, from = null, to = null, dupIds) {
+  let cashC = 0;
+  for (const r of records) if (inRange(r.date, from, to)) cashC += toCents(r.cashSalesResult);
+  const bank = bankEligible(entries, from, to, dupIds);
+  const bankC = toCents(bank.eligible);
+  const totalC = cashC + bankC;
+  const pos = Math.max(0, cashC) + Math.max(0, bankC);
+  return {
+    cash: fromCents(cashC),
+    bank: bank.eligible,
+    total: fromCents(totalC),
+    cashShare: pos ? Math.max(0, cashC) / pos : 0,
+    bankShare: pos ? Math.max(0, bankC) / pos : 0,
+    detail: bank,
+  };
+}
+
+/** Grand total for one day: the day's cash result + that day's eligible bank sales. */
+export function dayGrand(record, entries, dupIds) {
+  const bank = bankEligible(entries, record.date, record.date, dupIds).eligible;
+  return { cash: record.cashSalesResult, bank, total: fromCents(toCents(record.cashSalesResult) + toCents(bank)) };
+}
+
 /** Per-app totals over [from, to]. */
 export function bankTotals(entries, apps, from = null, to = null) {
   const by = new Map(apps.map((a) => [a.id, { app: a, inC: 0, outC: 0, count: 0, last: null }]));
@@ -157,8 +252,9 @@ export function partnerStatement(partner, txs, from = null, to = null) {
   const own = txs
     .filter((t) => t.partnerId === partner.id)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || '') < (b.createdAt || '') ? -1 : 1));
-  let runC = 0;
-  let openingC = 0;
+  const baseC = toCents(partner.openingBalance || 0);
+  let runC = baseC;
+  let openingC = baseC;
   let creditC = 0;
   let debitC = 0;
   const rows = [];
@@ -170,7 +266,7 @@ export function partnerStatement(partner, txs, from = null, to = null) {
     if (s >= 0) creditC += s; else debitC += -s;
     rows.push({ ...t, signed: fromCents(s), balance: fromCents(runC) });
   }
-  const totalBalance = own.reduce((acc, t) => acc + partnerSigned(t), 0);
+  const totalBalance = own.reduce((acc, t) => acc + partnerSigned(t), baseC);
   return {
     opening: fromCents(openingC),
     credit: fromCents(creditC),
@@ -179,4 +275,114 @@ export function partnerStatement(partner, txs, from = null, to = null) {
     balance: fromCents(totalBalance),
     rows: rows.reverse(),
   };
+}
+
+// ---------------- Account statements (period ledgers) ----------------
+
+const STAFF_CREDIT = new Set(['bonus']);          // increases what is owed to the employee
+const STAFF_DUE_CUT = new Set(['deduction']);     // reduces what is owed (penalty, absence)
+// payment, advance, settlement: cash handed to the employee — each counted exactly once.
+// An advance is a payment made early: it lowers the remaining salary by itself and must not
+// also be recorded as a deduction.
+
+/**
+ * Chronological statement for an employee over months [fromMonth, toMonth].
+ * Salary accrues once per active month. Balance > 0: the pharmacy owes the employee.
+ */
+export function staffLedger(employee, txs, fromMonth, toMonth, untilMonth = toMonth) {
+  const months = staffMonths(employee, txs, untilMonth > toMonth ? untilMonth : toMonth);
+  const salaryC = toCents(employee.monthlySalary || 0);
+  const own = txs.filter((t) => t.employeeId === employee.id);
+  const monthOf = (t) => t.month || monthKey(t.date);
+  const signed = (t) => {
+    const c = toCents(t.amount);
+    if (STAFF_CREDIT.has(t.type)) return c;
+    return -c; // deduction, payment, advance, settlement
+  };
+  let openingC = 0;
+  for (const m of months) if (fromMonth && m < fromMonth) openingC += salaryC;
+  for (const t of own) if (fromMonth && monthOf(t) < fromMonth) openingC += signed(t);
+
+  const tot = { salary: 0, bonus: 0, deduction: 0, payment: 0, advance: 0, settlement: 0 };
+  const rows = [];
+  for (const m of months) {
+    if ((fromMonth && m < fromMonth) || (toMonth && m > toMonth)) continue;
+    rows.push({ kind: 'salary', type: 'salary', month: m, date: m + '-01', amount: fromCents(salaryC), c: salaryC, sort: m + '-00' });
+    tot.salary += salaryC;
+  }
+  for (const t of own) {
+    const m = monthOf(t);
+    if ((fromMonth && m < fromMonth) || (toMonth && m > toMonth)) continue;
+    const c = toCents(t.amount);
+    const type = STAFF_TX_TYPES.includes(t.type) ? t.type : 'payment';
+    tot[type] += c;
+    rows.push({ kind: 'tx', type, month: m, date: t.date, amount: fromCents(c), c: signed({ ...t, type }), note: t.note || '', tx: t, sort: m + '-' + t.date + (t.createdAt || '') });
+  }
+  rows.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0));
+  let runC = openingC;
+  for (const r of rows) {
+    runC += r.c;
+    r.credit = r.c > 0 ? fromCents(r.c) : 0;
+    r.debit = r.c < 0 ? fromCents(-r.c) : 0;
+    r.balance = fromCents(runC);
+    delete r.c; delete r.sort;
+  }
+  const dueC = tot.salary + tot.bonus - tot.deduction;
+  const receivedC = tot.payment + tot.advance + tot.settlement;
+  return {
+    opening: fromCents(openingC),
+    salary: fromCents(tot.salary),
+    bonus: fromCents(tot.bonus),
+    deduction: fromCents(tot.deduction),
+    payment: fromCents(tot.payment),
+    advance: fromCents(tot.advance),
+    settlement: fromCents(tot.settlement),
+    due: fromCents(dueC),
+    received: fromCents(receivedC),
+    closing: fromCents(openingC + dueC - receivedC),
+    months: rows.filter((r) => r.kind === 'salary').length,
+    rows,
+  };
+}
+
+/**
+ * Partner statement over [from, to] with optional partner.openingBalance (balance before the
+ * first recorded operation). Balance > 0: in the partner's favour; < 0: owed by the partner.
+ */
+export function partnerLedger(partner, txs, from = null, to = null) {
+  const own = txs
+    .filter((t) => t.partnerId === partner.id)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || '') < (b.createdAt || '') ? -1 : 1));
+  const baseC = toCents(partner.openingBalance || 0);
+  let runC = baseC;
+  let openingC = baseC;
+  const tot = { contribution: 0, profit: 0, withdrawal: 0, adjustPlus: 0, adjustMinus: 0 };
+  const rows = [];
+  for (const t of own) {
+    const s = partnerSigned(t);
+    runC += s;
+    if (from && t.date < from) { openingC = runC; continue; }
+    if (to && t.date > to) continue;
+    if (t.type === 'adjust') { if (s >= 0) tot.adjustPlus += s; else tot.adjustMinus += -s; }
+    else tot[t.type] += Math.abs(s);
+    rows.push({ ...t, signed: fromCents(s), credit: s > 0 ? fromCents(s) : 0, debit: s < 0 ? fromCents(-s) : 0, balance: fromCents(runC) });
+  }
+  const closingC = openingC + tot.contribution + tot.profit + tot.adjustPlus - tot.withdrawal - tot.adjustMinus;
+  return {
+    opening: fromCents(openingC),
+    contribution: fromCents(tot.contribution),
+    profit: fromCents(tot.profit),
+    withdrawal: fromCents(tot.withdrawal),
+    adjust: fromCents(tot.adjustPlus - tot.adjustMinus),
+    credit: fromCents(tot.contribution + tot.profit + tot.adjustPlus),
+    debit: fromCents(tot.withdrawal + tot.adjustMinus),
+    closing: fromCents(closingC),
+    balance: fromCents(own.reduce((acc, t) => acc + partnerSigned(t), baseC)),
+    rows,
+  };
+}
+
+/** Sign meaning of an account balance: 'for' (in the holder's favour), 'against', or 'zero'. */
+export function balanceSide(v) {
+  return v > 0 ? 'for' : v < 0 ? 'against' : 'zero';
 }

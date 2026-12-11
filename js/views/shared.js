@@ -10,6 +10,7 @@ import {
   todayISO, addDays, startOfWeek, startOfMonth, endOfMonth, addMonths, startOfYear, endOfYear, parseISO, weekday,
 } from '../core/dates.js';
 import { previousRecord, groupBy, sortAsc } from '../core/accounting.js';
+import { BANK_KINDS, bankEntryKind, duplicateBankIds, grandTotal } from '../core/ledgers.js';
 
 export const today = () => todayISO();
 
@@ -98,6 +99,7 @@ export function openDayDetail(id, { go } = {}) {
   const monthAvg = groupBy(monthRecs, 'month')[0]?.avg ?? null;
   const lastWeek = state.dailyRecords.find((x) => x.date === addDays(r.date, -7));
   const banksDay = state.bankAppEntries.filter((e) => e.date === r.date);
+  const dupDay = duplicateBankIds(state.bankAppEntries);
   const chainOk = !prev || toCents(prev.currentBalance) === toCents(r.yesterdayBalance);
 
   const cmpRow = (label, other, sub) => html`<li><div class="item" style="min-height:52px">
@@ -111,6 +113,7 @@ export function openDayDetail(id, { go } = {}) {
       <div class="stack">
         ${!chainOk ? html`<div class="notice notice--warn">${icon('alert')}<span>${t('warn.chainMismatch', { date: fmtDate(prev.date), amount: formatAmount(prev.currentBalance) })}</span></div>` : ''}
         <div class="panel">${equation(r)}</div>
+        ${grandPanel(grandTotal([r], state.bankAppEntries, r.date, r.date), { compact: true })}
         <section class="section">
           <div class="section__head"><h3 class="section__title">${t('f.expenses')}</h3><span class="section__note">${r.expenses.length}</span></div>
           ${r.expenses.length ? html`<div class="panel"><ul class="list">${r.expenses.map((e) => html`<li><div class="item" style="min-height:48px"><span class="item__main"><span class="item__title">${e.title || '—'}</span></span><span class="item__end">${money(e.amount, { cur: false })}</span></div></li>`)}</ul></div>` : html`<p class="muted" style="font-size:var(--fs-14)">${t('entry.noExpenses')}</p>`}
@@ -126,7 +129,7 @@ export function openDayDetail(id, { go } = {}) {
         </section>
         ${banksDay.length ? html`<section class="section">
           <div class="section__head"><h3 class="section__title">${t('home.banks')}</h3><span class="section__note">${t('home.banksNote')}</span></div>
-          <div class="panel"><ul class="list">${banksDay.map((e) => { const a = state.bankApps.find((x) => x.id === e.appId); return html`<li><div class="item" style="min-height:48px"><span class="dot" style="background:${a?.color || '#888'}"></span><span class="item__main"><span class="item__title">${appName(a) || e.appId}</span></span><span class="item__end">${money(e.type === 'out' ? -e.amount : e.amount, { cur: false })}</span></div></li>`; })}</ul></div>
+          <div class="panel"><ul class="list">${banksDay.map((e) => { const a = state.bankApps.find((x) => x.id === e.appId); return html`<li><div class="item" style="min-height:48px"><span class="dot" style="background:${a?.color || '#888'}"></span><span class="item__main"><span class="item__title">${appName(a) || e.appId} ${kindTag(e, dupDay)}</span></span><span class="item__end">${money(e.type === 'out' ? -e.amount : e.amount, { cur: false })}</span></div></li>`; })}</ul></div>
         </section>` : ''}
         ${(r.history || []).length ? html`<section class="section">
           <h3 class="section__title">${t('entry.history')}</h3>
@@ -182,8 +185,13 @@ export function openBankDaySheet({ date = today(), appId = null } = {}) {
       </div>
       <details><summary class="link" style="cursor:pointer">${t('banks.out')} / ${t('f.note')}</summary>
         <div class="stack-sm" style="margin-top:12px">
-          <label class="field"><span class="field__label">${t('f.type')}</span>
-            <select class="select" name="type"><option value="in">${t('banks.in')}</option><option value="out">${t('banks.out')}</option></select></label>
+          <div class="form-grid form-grid--2">
+            <label class="field"><span class="field__label">${t('f.type')}</span>
+              <select class="select" name="type"><option value="in">${t('banks.in')}</option><option value="out">${t('banks.out')}</option></select></label>
+            <label class="field"><span class="field__label">${t('bk.kind')}</span>
+              <select class="select" name="kind">${kindOptions('in')}</select></label>
+          </div>
+          <span class="field__hint">${t('bk.kindHint')}</span>
           <label class="field"><span class="field__label">${t('f.note')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="note" maxlength="120" /></label>
         </div>
       </details>
@@ -201,9 +209,13 @@ export function openBankDaySheet({ date = today(), appId = null } = {}) {
       current = e.target.value;
       sheet.setBody(body());
     }
+    if (e.target.name === 'type') {
+      sheet.el.querySelector('[name=kind]').innerHTML = kindOptions(e.target.value).map((x) => x.value).join('');
+    }
   });
   sheet.el.querySelector('[data-save]').addEventListener('click', async () => {
     const type = sheet.el.querySelector('[name=type]').value;
+    const kind = sheet.el.querySelector('[name=kind]').value;
     const note = sheet.el.querySelector('[name=note]').value.trim();
     const dateVal = sheet.el.querySelector('[name=date]').value;
     if (!dateVal || dateVal > today()) return toast(t('err.futureDate'), { type: 'error' });
@@ -224,38 +236,49 @@ export function openBankDaySheet({ date = today(), appId = null } = {}) {
         input.setAttribute('aria-invalid', 'true');
         continue;
       }
-      out.push({ date: dateVal, appId: wrap.dataset.app, amount: p.value, type, note });
+      out.push({ date: dateVal, appId: wrap.dataset.app, amount: p.value, type, kind, note });
     }
     if (bad) return;
     if (!out.length) return sheet.close();
-    await saveBankEntries(out);
+    const saved = await saveBankEntries(out);
     sheet.close();
-    toast(t('banks.saved'));
+    const dups = duplicateBankIds(state.bankAppEntries);
+    if (saved.some((x) => dups.has(x.id))) toast(t('bk.dupHint'), { type: 'error', timeout: 7000 });
+    else toast(t('banks.saved'));
   });
 }
 
 export function openBankEntryEdit(entry) {
   const a = state.bankApps.find((x) => x.id === entry.appId);
+  const isDup = duplicateBankIds(state.bankAppEntries).has(entry.id);
   const sheet = openSheet({
     title: t('banks.entryEdit'),
     body: html`<div class="stack-sm">
       <div class="row">${appMark(a)}<b>${appName(a) || entry.appId}</b></div>
       <label class="field"><span class="field__label">${t('f.date')}</span><input class="input" type="date" name="date" value="${entry.date}" max="${today()}" /></label>
-      <label class="field"><span class="field__label">${t('f.type')}</span><select class="select" name="type">
-        <option value="in" ${entry.type !== 'out' ? raw('selected') : ''}>${t('banks.in')}</option>
-        <option value="out" ${entry.type === 'out' ? raw('selected') : ''}>${t('banks.out')}</option></select></label>
+      <div class="form-grid form-grid--2">
+        <label class="field"><span class="field__label">${t('f.type')}</span><select class="select" name="type">
+          <option value="in" ${entry.type !== 'out' ? raw('selected') : ''}>${t('banks.in')}</option>
+          <option value="out" ${entry.type === 'out' ? raw('selected') : ''}>${t('banks.out')}</option></select></label>
+        <label class="field"><span class="field__label">${t('bk.kind')}</span><select class="select" name="kind">${kindOptions(entry.type, bankEntryKind(entry))}</select></label>
+      </div>
+      <span class="field__hint">${t('bk.kindHint')}</span>
+      ${isDup || entry.notDuplicate ? html`<div class="notice notice--warn">${icon('alert')}<div class="stack-sm"><span>${t('bk.dupHint')}</span>
+        <label class="check"><input type="checkbox" name="notDuplicate" ${entry.notDuplicate ? raw('checked') : ''} /><span>${t('bk.notDup')}</span></label></div></div>` : ''}
       <div class="field"><span class="field__label">${t('f.amount')}</span><div class="money"><input class="input" name="amount" inputmode="decimal" value="${formatAmount(entry.amount)}" /><span class="money__cur">${globalThis.__currency}</span></div><span class="field__error" hidden></span></div>
       <label class="field"><span class="field__label">${t('f.note')}</span><input class="input" name="note" value="${entry.note || ''}" maxlength="120" /></label>
     </div>`,
     foot: html`<button type="button" class="btn btn--danger-ghost" data-del aria-label="${t('c.delete')}">${icon('trash')}</button><button type="button" class="btn btn--ghost" data-close>${t('c.cancel')}</button><button type="button" class="btn btn--primary" data-save>${t('c.save')}</button>`,
   });
   const q = (n) => sheet.el.querySelector(`[name=${n}]`);
+  q('type').addEventListener('change', () => { q('kind').innerHTML = kindOptions(q('type').value).map((x) => x.value).join(''); });
   sheet.el.querySelector('[data-save]').addEventListener('click', async () => {
     const p = parseAmount(q('amount').value);
     const err = sheet.el.querySelector('.field__error');
     if (!p.ok || p.value === 0) { err.hidden = false; err.textContent = t(p.ok ? 'err.zeroExpense' : p.error); return; }
     if (!q('date').value || q('date').value > today()) { toast(t('err.futureDate'), { type: 'error' }); return; }
-    await saveBankEntries([{ ...entry, date: q('date').value, type: q('type').value, amount: p.value, note: q('note').value.trim() }]);
+    const nd = q('notDuplicate');
+    await saveBankEntries([{ ...entry, date: q('date').value, type: q('type').value, kind: q('kind').value, amount: p.value, note: q('note').value.trim(), notDuplicate: nd ? nd.checked : !!entry.notDuplicate }]);
     sheet.close();
     toast(t('set.saved'));
   });
@@ -265,6 +288,39 @@ export function openBankEntryEdit(entry) {
     await deleteBankEntry(entry.id);
     sheet.close();
   });
+}
+
+// ---------------- total collections ----------------
+/** Cash + eligible bank panel. g: { cash, bank, total, detail? }, month: same shape (optional). */
+export function grandPanel(g, { month = null, monthLabel = '', compact = false } = {}) {
+  const pos = Math.max(0, g.cash) + Math.max(0, g.bank);
+  const cs = pos ? (Math.max(0, g.cash) / pos) * 100 : 0;
+  const bs = pos ? 100 - cs : 0;
+  const pct = (v) => html`<bdi dir="ltr" class="muted" style="font-size:var(--fs-12);font-weight:500">${v.toFixed(0)}%</bdi>`;
+  const dupN = g.detail?.duplicateCount || month?.detail?.duplicateCount || 0;
+  return html`<div class="panel gt">
+    <div class="gt__row"><span class="gt__label"><i class="bg-cash"></i>${t('gt.cash')} ${pos ? pct(cs) : ''}</span><span class="gt__value t-cash ${g.cash < 0 ? 'neg' : ''}">${formatAmount(g.cash)}</span></div>
+    <div class="gt__row"><span class="gt__label"><i class="bg-bank"></i>${t('gt.bank')} ${pos ? pct(bs) : ''}</span><span class="gt__value t-bank">${formatAmount(g.bank)}</span></div>
+    ${pos ? html`<div class="gt__bar" role="img" aria-label="${t('gt.dist')}"><span class="bg-cash" style="width:${cs.toFixed(2)}%"></span><span class="bg-bank" style="width:${bs.toFixed(2)}%"></span></div>` : ''}
+    <div class="gt__row" style="border-top:1px solid var(--line);padding-top:var(--s-3)"><span class="gt__label" style="font-weight:600;color:var(--ink)">${t('gt.title')}</span><span class="gt__value gt__total ${g.total < 0 ? 'neg' : ''}">${money(g.total)}</span></div>
+    ${month ? html`<div class="gt__row"><span class="gt__label">${monthLabel}</span><span class="gt__value">${money(month.total, { cur: false })}</span></div>` : ''}
+    ${dupN ? html`<span class="gt__warn">${icon('alert')}${t('gt.dupWarn', { n: dupN })}</span>` : ''}
+    ${compact ? '' : html`<span class="gt__note">${t('gt.note')}</span>`}
+  </div>`;
+}
+
+// ---------------- bank movement kind ----------------
+export function kindOptions(type, selected) {
+  const kinds = BANK_KINDS[type === 'out' ? 'out' : 'in'];
+  const sel = kinds.includes(selected) ? selected : kinds[0];
+  return kinds.map((k) => html`<option value="${k}" ${k === sel ? raw('selected') : ''}>${t('bk.' + k)}</option>`);
+}
+
+export function kindTag(entry, dupIds) {
+  if (dupIds?.has(entry.id)) return html`<span class="tag tag--neg">${t('bk.dup')}</span>`;
+  const k = bankEntryKind(entry);
+  if (k === 'sale') return '';
+  return html`<span class="tag ${k === 'refund' ? 'tag--warn' : ''}">${t('bk.' + k)}</span>`;
 }
 
 // ---------------- CSV ----------------

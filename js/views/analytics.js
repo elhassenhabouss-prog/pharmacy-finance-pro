@@ -9,10 +9,10 @@ import { formatAmount } from '../core/money.js';
 import {
   filterRange, groupBy, summarize, previousWindow, movingAverage, weekdayProfile, expensesByTitle, trendSlope, sortAsc,
 } from '../core/accounting.js';
-import { bankTotals, bankByMonth } from '../core/ledgers.js';
-import { weekday, parseISO, addDays } from '../core/dates.js';
+import { bankTotals, bankByMonth, grandTotal, duplicateBankIds } from '../core/ledgers.js';
+import { weekday, parseISO, addDays, startOfWeek } from '../core/dates.js';
 import { setTopbar } from '../app.js';
-import { periodRange, segmented, delta, openDayDetail, emptyState, appName, today } from './shared.js';
+import { periodRange, segmented, delta, openDayDetail, emptyState, appName, today, grandPanel } from './shared.js';
 
 const ui = { gran: 'day', period: '3m', custom: {}, table: false };
 
@@ -39,6 +39,14 @@ export function mount({ root }) {
     const visibleApps = state.bankApps.filter((a) => !a.hidden);
     const bt = bankTotals(state.bankAppEntries, visibleApps, from, to);
     const bm = bankByMonth(state.bankAppEntries, visibleApps, from, to);
+    const g = grandTotal(recs, state.bankAppEntries, from, to, duplicateBankIds(state.bankAppEntries));
+    // cash vs bank per point of the chosen granularity
+    const keyOf = (d) => (ui.gran === 'week' ? startOfWeek(d) : ui.gran === 'month' ? d.slice(0, 7) : ui.gran === 'year' ? d.slice(0, 4) : d);
+    const distMap = new Map();
+    for (const r of recs) { const k = keyOf(r.date); const x = distMap.get(k) || { cash: 0, bank: 0 }; x.cash += r.cashSalesResult; distMap.set(k, x); }
+    for (const [d, v] of g.detail.byDate) { const k = keyOf(d); const x = distMap.get(k) || { cash: 0, bank: 0 }; x.bank += v; distMap.set(k, x); }
+    const dist = [...distMap.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([key, v]) => ({ key, cash: Math.round(v.cash * 100) / 100, bank: Math.round(v.bank * 100) / 100 }));
+    const trendText = slope === null ? t('an.trendNA') : Math.abs(slope) < Math.max(1, sum.avg * 0.002) ? t('an.trendFlat') : t(slope > 0 ? 'an.trendUp' : 'an.trendDown', { v: formatAmount(Math.round(Math.abs(slope))) });
 
     const gLabel = (g) => {
       if (ui.gran === 'week') return `${t('rep.weekOf')} ${fmtDate(g.key, { year: false })}`;
@@ -65,6 +73,16 @@ export function mount({ root }) {
       </div>
       ${!hasPrev && pw ? html`<p class="muted" style="font-size:var(--fs-12);margin-top:-12px">${t('an.noPrev')}</p>` : ''}
 
+      <section class="section" aria-labelledby="h-an-gt">
+        <div class="section__head"><h2 class="section__title" id="h-an-gt">${t('gt.title')}</h2><span class="section__note">${t('gt.dist')}</span></div>
+        <div class="grid-2">
+          ${grandPanel(g)}
+          ${dist.length >= 2 ? html`<div class="panel panel--pad"><div id="an-dist"></div>
+            <div class="chart__legend"><span><i style="background:var(--chart-cash)"></i>${t('gt.cash')}</span><span><i style="background:var(--chart-bank)"></i>${t('gt.bank')}</span></div></div>`
+            : html`<div class="panel panel--pad"><p class="muted" style="font-size:var(--fs-13)">${t('rep.lowData')}</p></div>`}
+        </div>
+      </section>
+
       <section class="section">
         <div class="section__head"><h2 class="section__title">${t('an.sales')} · ${t('g.' + ui.gran)}</h2>
           <button type="button" class="link" data-table style="background:none;border:0;padding:0">${ui.table ? t('an.chart') : t('an.table')}</button></div>
@@ -74,7 +92,7 @@ export function mount({ root }) {
             <tbody>${(groups || recs.map((r) => ({ key: r.date, sales: r.cashSalesResult, expenses: r.totalExpenses, days: 1 }))).slice().reverse().map((g) => html`<tr><td>${ui.gran === 'day' ? fmtDate(g.key, { weekday: true, year: false }) : gLabel(g)}</td><td class="n">${formatAmount(g.sales)}</td><td class="n">${formatAmount(g.expenses)}</td><td class="n">${g.days}</td></tr>`)}</tbody>
           </table></div>` : html`<div id="an-main"></div>
             <div class="chart__legend"><span><i></i>${t('an.sales')}</span>${ui.gran === 'day' && recs.length >= 7 ? html`<span><i class="dash"></i>${t('an.ma')}</span>` : ''}</div>`}
-          <p class="notice notice--info" style="margin-top:var(--s-4)">${icon(slope === null ? 'info' : slope > 0 ? 'up' : slope < 0 ? 'down' : 'flat')}<span>${t('an.trend')}: ${slope === null || Math.abs(slope) < Math.max(1, sum.avg * 0.002) ? t('an.trendFlat') : t(slope > 0 ? 'an.trendUp' : 'an.trendDown', { v: formatAmount(Math.round(Math.abs(slope))) })}${ui.gran !== 'day' ? ' · ' + t('g.' + ui.gran) : ''}</span></p>
+          <p class="notice notice--info" style="margin-top:var(--s-4)">${icon(slope === null ? 'info' : slope > 0 ? 'up' : slope < 0 ? 'down' : 'flat')}<span>${t('an.trend')}: ${trendText}${ui.gran !== 'day' && slope !== null ? ' · ' + t('g.' + ui.gran) : ''}</span></p>
         </div>
       </section>
 
@@ -134,6 +152,16 @@ export function mount({ root }) {
           ariaLabel: t('an.sales'),
         }));
       }
+    }
+    const distEl = root.querySelector('#an-dist');
+    if (distEl) {
+      charts.push(mountChart(distEl, {
+        type: 'bar', height: 190, stack: ['var(--chart-cash)', 'var(--chart-bank)'],
+        data: dist.map((d) => ({ label: d.key, value: d.cash + d.bank, parts: [d.cash, d.bank], d })),
+        xLabel: (d) => (ui.gran === 'month' ? fmtMonth(d.label, lang, true).split(' ')[0] : ui.gran === 'year' ? d.label : `${+d.label.slice(8, 10)}/${+d.label.slice(5, 7)}`),
+        tooltip: (d) => `${ui.gran === 'day' ? fmtDate(d.label, { weekday: true }, lang) : ui.gran === 'month' ? fmtMonth(d.label) : ui.gran === 'week' ? `${t('rep.weekOf')} ${fmtDate(d.label, { year: false })}` : d.label}<b>${formatAmount(d.value)} ${cur}</b>${t('gt.cash')}: ${formatAmount(d.d.cash)}<br>${t('gt.bank')}: ${formatAmount(d.d.bank)}`,
+        ariaLabel: t('gt.dist'),
+      }));
     }
     const wdEl = root.querySelector('#an-wd');
     if (wdEl) {

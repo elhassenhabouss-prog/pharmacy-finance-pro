@@ -71,7 +71,11 @@ export function mountChart(container, opts) {
     container.insertBefore(svg, tip);
     if (!data.length) return;
 
-    const vals = data.flatMap((d) => [d.value, d.value2].filter((v) => v !== null && v !== undefined && Number.isFinite(v)));
+    // Stacked bars: d.parts = [v1, v2, …] coloured by opts.stack = [css colour, …]; d.value is the total.
+    const stacked = opts.type === 'bar' && Array.isArray(opts.stack);
+    const vals = stacked
+      ? data.flatMap((d) => [(d.parts || []).reduce((a, v) => a + Math.max(0, v), 0), (d.parts || []).reduce((a, v) => a + Math.min(0, v), 0)])
+      : data.flatMap((d) => [d.value, d.value2].filter((v) => v !== null && v !== undefined && Number.isFinite(v)));
     let min = Math.min(...vals);
     let max = Math.max(...vals);
     if (opts.type === 'bar' || opts.zeroBased) min = Math.min(0, min);
@@ -113,8 +117,24 @@ export function mountChart(container, opts) {
     if (opts.type === 'bar') {
       const bw = Math.max(2, Math.min(36, band * 0.62));
       const y0 = yAt(Math.max(0, sc.lo));
+      if (stacked) {
+        data.forEach((d, i) => {
+          let up = 0;
+          let down = 0;
+          (d.parts || []).forEach((v, j) => {
+            if (!v) return;
+            const a = v > 0 ? up : down;
+            const b2 = a + v;
+            if (v > 0) up = b2; else down = b2;
+            const top = Math.min(yAt(a), yAt(b2));
+            const h = Math.max(1, Math.abs(yAt(a) - yAt(b2)));
+            const r = el('rect', { x: xAt(i) - bw / 2, y: top, width: bw, height: h, rx: Math.min(2, bw / 4), class: 'chart__bar chart__seg', 'data-i': i }, svg);
+            r.style.fill = v < 0 ? 'var(--neg)' : opts.stack[j] || 'var(--chart-muted)';
+          });
+        });
+      }
       data.forEach((d, i) => {
-        if (d.value === null || d.value === undefined) return;
+        if (stacked || d.value === null || d.value === undefined) return;
         const y = yAt(d.value);
         const top = Math.min(y, y0);
         const h = Math.max(1.5, Math.abs(y0 - y));

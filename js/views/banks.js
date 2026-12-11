@@ -7,10 +7,10 @@ import { icon } from '../ui/icons.js';
 import { openSheet, confirmDialog, toast } from '../ui/overlay.js';
 import { mountChart } from '../ui/chart.js';
 import { formatAmount, parseAmount } from '../core/money.js';
-import { bankTotals, bankBalance, bankByMonth, bankEntryType } from '../core/ledgers.js';
+import { bankTotals, bankBalance, bankByMonth, bankEntryType, bankEligible, duplicateBankIds } from '../core/ledgers.js';
 import { monthKey, inRange } from '../core/dates.js';
 import { setTopbar } from '../app.js';
-import { periodFor, periodRange, segmented, appName, appMark, openBankDaySheet, openBankEntryEdit, emptyState, dateLead } from './shared.js';
+import { periodFor, periodRange, segmented, appName, appMark, openBankDaySheet, openBankEntryEdit, emptyState, dateLead, kindTag } from './shared.js';
 
 const ui = { period: 'month', chosen: false };
 const COLORS = ['#C27A12', '#1F6FA8', '#1E7A4C', '#8A5A2B', '#5B5BB5', '#A3417A', '#2F7F86', '#6B7A2E', '#B0412D', '#4F5B66'];
@@ -40,9 +40,15 @@ function mountList({ root }) {
     const apps = state.bankApps;
     const visible = apps.filter((a) => !a.hidden);
     const tot = bankTotals(state.bankAppEntries, visible, from, to);
+    const el = bankEligible(state.bankAppEntries, from, to);
     render(root, html`<div class="stack">
       <p class="notice notice--info">${icon('info')}<span>${t('banks.subtitle')}</span></p>
       ${periodSeg()}
+      <div class="panel gt">
+        <div class="gt__row"><span class="gt__label" style="font-weight:600;color:var(--ink)"><i class="bg-bank"></i>${t('gt.bank')}</span><span class="gt__value t-bank" style="font-size:var(--fs-18)">${money(el.eligible)}</span></div>
+        ${el.excluded ? html`<div class="gt__row"><span class="gt__label">${t('gt.excluded')}</span><span class="gt__value muted">${formatAmount(el.excluded)}</span></div><span class="gt__note">${t('gt.excludedHint')}</span>` : ''}
+        ${el.duplicateCount ? html`<span class="gt__warn">${icon('alert')}${t('gt.dupWarn', { n: el.duplicateCount })}</span>` : ''}
+      </div>
       <div class="kv kv--4">
         <div class="kv__cell"><span class="kv__label">${t('banks.in')}</span><span class="kv__value">${money(tot.in, { cur: false })}</span></div>
         <div class="kv__cell"><span class="kv__label">${t('banks.out')}</span><span class="kv__value">${money(tot.out, { cur: false })}</span></div>
@@ -97,6 +103,7 @@ function mountDetail({ root, params }) {
     const { from, to } = periodRange(ui.period);
     const entries = state.bankAppEntries.filter((e) => e.appId === id && inRange(e.date, from, to)).sort((a, b) => (a.date < b.date ? 1 : -1));
     const tot = bankTotals(entries, [app], from, to).rows[0];
+    const dup = duplicateBankIds(state.bankAppEntries);
     const bal = bankBalance(app, state.bankAppEntries);
     const byMonth = bankByMonth(state.bankAppEntries.filter((e) => e.appId === id), [app]).slice(-12);
     const groups = new Map();
@@ -120,7 +127,7 @@ function mountDetail({ root, params }) {
         <div class="section__head"><h2 class="section__title">${fmtMonth(k)}</h2><span class="section__note num">${formatAmount(list.reduce((s, e) => s + (bankEntryType(e) === 'out' ? -e.amount : e.amount), 0))}</span></div>
         <div class="panel panel--flush"><ul class="list">${list.map((e) => html`<li><button type="button" class="item" data-entry="${e.id}">
           ${dateLead(e.date)}
-          <span class="item__main"><span class="item__title">${fmtDate(e.date, { weekday: true, year: false })}</span><span class="item__sub">${bankEntryType(e) === 'out' ? t('banks.out') : t('banks.in')}${e.note ? ' · ' + e.note : ''}</span></span>
+          <span class="item__main"><span class="item__title">${fmtDate(e.date, { weekday: true, year: false })} ${kindTag(e, dup)}</span><span class="item__sub">${bankEntryType(e) === 'out' ? t('banks.out') : t('banks.in')}${e.note ? ' · ' + e.note : ''}</span></span>
           <span class="item__end"><span class="item__amount">${money(bankEntryType(e) === 'out' ? -e.amount : e.amount, { cur: false, tone: bankEntryType(e) === 'out' })}</span></span>
         </button></li>`)}</ul></div></section>`) : emptyState({ icon: 'bank', title: t('banks.none') })}
     </div>`);

@@ -1,65 +1,15 @@
-/* Report document — shared by on-screen preview and print/PDF. */
-.report-preview { overflow-x: auto; padding: var(--s-2) 0; }
-.report-paper {
-  background: #fff; color: #18201E; width: 100%; max-width: 794px; margin: 0 auto;
-  padding: 40px 44px; border-radius: 4px; box-shadow: 0 0 0 1px var(--line), 0 12px 32px -16px rgba(0,0,0,.25);
-}
-@media (max-width: 640px) { .report-paper { padding: 20px 16px; font-size: 12px; } }
-
-.rpt { font-family: var(--font); color: #18201E; font-size: 12.5px; line-height: 1.5; }
-.rpt__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; padding-bottom: 16px; border-bottom: 2px solid #102B25; }
-.rpt__brand { display: flex; gap: 12px; align-items: center; }
-.rpt__logo { width: 48px; height: 48px; border-radius: 10px; overflow: hidden; flex: none; display: block; }
-.rpt__logo img, .rpt__logo svg { width: 100%; height: 100%; object-fit: cover; }
-.rpt__name { font-size: 17px; font-weight: 700; color: #102B25; }
-.rpt__contact { font-size: 11px; color: #5A6460; }
-.rpt__title { text-align: end; }
-.rpt__kind { font-size: 11px; color: #5A6460; text-transform: none; }
-.rpt__period { font-size: 16px; font-weight: 600; }
-.rpt__sec { margin-top: 22px; break-inside: avoid-page; }
-.rpt__sec h2 { font-size: 13px; font-weight: 700; color: #102B25; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid #E2DED3; }
-.rpt__sec h2 small { font-weight: 400; color: #5A6460; font-size: 11px; margin-inline-start: 6px; }
-.rpt table { width: 100%; border-collapse: collapse; }
-.rpt th { text-align: start; font-size: 10.5px; font-weight: 600; color: #5A6460; padding: 6px 8px; background: #F5F3ED; border-bottom: 1px solid #CEC9BC; }
-.rpt td { padding: 5px 8px; border-bottom: 1px solid #EEEBE2; }
-.rpt .n { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
-.rpt[dir='rtl'] .n { text-align: left; }
-.rpt tr.tot td { font-weight: 700; border-top: 1.5px solid #102B25; border-bottom: 0; background: #F5F3ED; }
-.rpt thead { display: table-header-group; }
-.rpt tr { break-inside: avoid; }
-.rpt__eq { max-width: 420px; }
-.rpt__eq td { font-size: 14px; padding: 8px; }
-.rpt__eq tr.tot td { font-size: 16px; }
-.rpt__kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid #E2DED3; border-radius: 6px; margin-bottom: 12px; }
-.rpt__kpis > div { padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
-.rpt__kpis > div + div { border-inline-start: 1px solid #E2DED3; }
-.rpt__kpis span { font-size: 10.5px; color: #5A6460; }
-.rpt__kpis b { font-size: 16px; font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
-.rpt[dir='rtl'] .rpt__kpis b { text-align: right; }
-.rpt__kpis small { font-size: 10px; color: #5A6460; }
-@media screen and (max-width: 640px) {
-  .rpt__head { flex-direction: column; gap: 12px; }
-  .rpt__title { text-align: start; }
-  .rpt__kpis { grid-template-columns: repeat(2, 1fr); }
-  .rpt__kpis > div:nth-child(n+3) { border-top: 1px solid #E2DED3; }
-  .rpt__kpis > div:nth-child(odd) { border-inline-start: 0; }
-  .rpt__foot { flex-direction: column; }
-  .rpt th, .rpt td { padding: 5px 4px; }
-  .rpt td { font-size: 11px; }
-}
-.rpt__empty { padding: 40px 0; text-align: center; color: #5A6460; }
-.rpt__foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid #E2DED3; display: flex; justify-content: space-between; gap: 24px; font-size: 10.5px; color: #5A6460; }
-.rpt__sign { min-width: 180px; padding-top: 28px; border-top: 1px solid #5A6460; text-align: center; }
-
+/* Printing: the report engine has already laid out A4 pages (see css/report.css),
+   so print only places them one per sheet with no browser margins. */
 #print-root { display: none; }
 
+.report-preview { padding: var(--s-2) 0; }
+
 @media print {
-  @page { size: A4; margin: 14mm 12mm; }
+  @page { size: A4 portrait; margin: 0; }
   html.printing body > *:not(#print-root) { display: none !important; }
   html.printing #print-root { display: block; }
-  html.printing, html.printing body { background: #fff !important; }
-  .rpt { font-size: 11px; }
-  .rpt__sec { break-inside: auto; }
-  .rpt__sec h2 { break-after: avoid; }
+  html.printing, html.printing body { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
+  html.printing #print-root .rp-page { width: 210mm; height: 296.5mm; break-after: page; page-break-after: always; zoom: 1; }
+  html.printing #print-root .rp-page:last-child { break-after: auto; page-break-after: auto; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

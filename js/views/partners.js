@@ -6,12 +6,14 @@ import { html, render, on, money, raw, initials, download } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openSheet, confirmDialog, toast } from '../ui/overlay.js';
 import { formatAmount, parseAmount, sum } from '../core/money.js';
-import { partnerStatement, PARTNER_TX_TYPES } from '../core/ledgers.js';
+import { partnerStatement, partnerLedger, balanceSide, PARTNER_TX_TYPES } from '../core/ledgers.js';
+import { openStatementSheet, statementRange, STATEMENT_PERIODS } from '../report/viewer.js';
+import { partnerStatementDoc, fileName } from '../report/docs.js';
 import { isISODate } from '../core/dates.js';
 import { setTopbar } from '../app.js';
 import { emptyState, today, segmented, periodRange, toCSV } from './shared.js';
 
-const ui = { q: '', period: 'all', type: 'all' };
+const ui = { q: '', q2: '', period: 'all', custom: {}, type: 'all' };
 
 export function mount(ctx) {
   return ctx.params[0] ? mountDetail(ctx) : mountList(ctx);
@@ -32,10 +34,10 @@ function mountList({ root }) {
       </div>
       ${state.partners.length ? html`
         <label class="field"><span class="sr-only">${t('c.search')}</span><input class="input" type="search" data-q value="${ui.q}" placeholder="${t('c.search')}" /></label>
-        <div class="panel panel--flush"><ul class="list">${rows.length ? rows.map(({ p, st }) => html`<li><a class="item" href="#/partners/${encodeURIComponent(p.id)}">
+        <div class="panel panel--flush"><ul class="list">${rows.length ? rows.map(({ p, st }) => html`<li><a class="item item--wrap" href="#/partners/${encodeURIComponent(p.id)}">
           <span class="item__lead">${initials(p.name)}</span>
           <span class="item__main"><span class="item__title">${p.name}</span><span class="item__sub">${st.rows.length ? `${st.rows.length} · ${fmtDate(st.rows[0].date, { year: false })}` : t('partners.noTx')}${p.share !== null && p.share !== undefined ? ` · ${p.share}%` : ''}</span></span>
-          <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(st.balance, { cur: false, cls: st.balance < 0 ? 'neg' : '' })}</span></span>
+          <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(st.balance, { cur: false, cls: st.balance < 0 ? 'neg' : '' })}</span><span class="item__sub">${st.balance > 0 ? t('st.balanceFor') : st.balance < 0 ? t('st.balanceAgainst') : ''}</span></span>
           ${icon('chevron', 'chev')}</a></li>`) : html`<li><p class="muted" style="padding:16px">${t('c.noResults')}</p></li>`}</ul></div>`
       : emptyState({ icon: 'partners', title: t('partners.empty'), action: html`<button type="button" class="btn btn--primary" data-add>${icon('plus')}${t('partners.add')}</button>` })}
     </div>`);
@@ -70,41 +72,85 @@ function mountDetail({ root, params }) {
     actions: html`<button type="button" class="icon-btn" data-csv aria-label="CSV">${icon('download')}</button><button type="button" class="icon-btn" data-edit-p aria-label="${t('partners.edit')}">${icon('edit')}</button>`,
   });
   const compute = () => {
-    const { from, to } = periodRange(ui.period);
-    return partnerStatement(partner, state.partnerTransactions, from, to);
+    const { from, to } = statementRange(ui.period, ui.custom);
+    return partnerLedger(partner, state.partnerTransactions, from, to);
   };
   const draw = () => {
-    const st = compute();
-    const rows = st.rows.filter((r) => ui.type === 'all' || r.type === ui.type);
+    const L = compute();
+    const side = balanceSide(L.balance);
+    const q = ui.q2.trim().toLowerCase();
+    const rows = [...L.rows].reverse().filter((r) => {
+      if (ui.type !== 'all' && r.type !== ui.type) return false;
+      if (!q) return true;
+      return [t('partners.type.' + r.type), r.note || '', formatAmount(r.amount), String(r.amount), fmtDate(r.date)].join(' ').toLowerCase().includes(q);
+    });
     render(root, html`<div class="stack">
-      <div class="panel statement-head">
-        <span class="muted" style="font-size:var(--fs-13)">${t('partners.balance')}</span>
-        <span class="statement-head__amount ${st.balance < 0 ? 'neg' : ''}">${money(st.balance)}</span>
-        ${partner.note ? html`<span class="muted" style="font-size:var(--fs-12)">${partner.note}</span>` : ''}
+      <div class="panel panel--pad acct-head">
+        <div class="acct-head__top">
+          <div class="stack-sm" style="gap:4px;min-width:0">
+            <span class="acct-head__name">${partner.name}</span>
+            <span class="acct-head__meta">${partner.share !== null && partner.share !== undefined ? html`<span>${t('f.share')}: <b class="num">${partner.share}%</b></span>` : ''}
+              <span>${t('st.openingField')}: <b class="num">${formatAmount(partner.openingBalance || 0)}</b></span>${partner.note ? html`<span>${partner.note}</span>` : ''}</span>
+          </div>
+          <span class="item__lead" aria-hidden="true">${initials(partner.name)}</span>
+        </div>
+        <div class="stack-sm" style="gap:4px">
+          <span class="muted" style="font-size:var(--fs-13)">${t('st.current')}</span>
+          <span class="acct-head__balance ${L.balance < 0 ? 'neg' : ''}">${money(Math.abs(L.balance))}</span>
+          <span class="acct-side ${side === 'against' ? 'acct-side--against' : side === 'zero' ? 'acct-side--zero' : ''}">${t(side === 'for' ? 'st.pFor' : side === 'against' ? 'st.pAgainst' : 'st.pZero')}</span>
+        </div>
       </div>
-      ${segmented([['all', t('period.all')], ['year', t('period.year')], ['3m', t('period.3m')], ['month', t('period.month')]], ui.period)}
-      <div class="kv kv--4">
-        <div class="kv__cell"><span class="kv__label">${t('partners.opening')}</span><span class="kv__value">${money(st.opening, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('partners.credit')}</span><span class="kv__value pos">${money(st.credit, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('partners.debit')}</span><span class="kv__value neg">${money(st.debit, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('partners.closing')}</span><span class="kv__value">${money(st.closing, { cur: false })}</span></div>
+
+      <div class="stack-sm stmt">
+        <div class="seg seg--wrap" role="group" aria-label="${t('st.period')}">${STATEMENT_PERIODS.map((k) => html`<button type="button" data-sp="${k}" aria-pressed="${String(k === ui.period)}">${t('st.' + k)}</button>`)}</div>
+        ${ui.period === 'custom' ? html`<div class="form-grid form-grid--2">
+          <label class="field"><span class="field__label">${t('period.from')}</span><input class="input" type="date" dir="ltr" data-ck="from" value="${statementRange('custom', ui.custom).from}" /></label>
+          <label class="field"><span class="field__label">${t('period.to')}</span><input class="input" type="date" dir="ltr" data-ck="to" value="${statementRange('custom', ui.custom).to}" /></label></div>` : ''}
       </div>
-      <button type="button" class="btn btn--primary btn--lg" data-add-tx>${icon('plus')}${t('partners.addTx')}</button>
-      <section class="section"><div class="section__head"><h2 class="section__title">${t('staff.statement')}</h2></div>
-        ${segmented([['all', t('staff.allTypes')], ...PARTNER_TX_TYPES.map((k) => [k, t('partners.type.' + k)])], ui.type, 'data-type')}
-        ${rows.length ? html`<div class="panel panel--flush"><ul class="list">${rows.map((r) => html`<li><button type="button" class="item" data-tx="${r.id}">
-          <span class="item__main"><span class="item__title">${t('partners.type.' + r.type)}</span><span class="item__sub">${fmtDate(r.date, { weekday: true })}${r.note ? ' · ' + r.note : ''}</span></span>
+
+      <div class="kv kv--wrap">
+        <div class="kv__cell"><span class="kv__label">${t('st.opening')}</span><span class="kv__value">${money(L.opening, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.deposits')}</span><span class="kv__value pos">${money(L.contribution, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.profits')}</span><span class="kv__value">${money(L.profit, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.withdrawals')}</span><span class="kv__value neg">${money(L.withdrawal, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.adjustments')}</span><span class="kv__value">${money(L.adjust, { cur: false, sign: true })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.closing')}</span><span class="kv__value ${L.closing < 0 ? 'neg' : ''}">${money(L.closing, { cur: false })}</span></div>
+      </div>
+
+      <div class="row wrap" style="gap:var(--s-2)">
+        <button type="button" class="btn btn--primary btn--lg grow" data-add-tx>${icon('plus')}${t('partners.addTx')}</button>
+        <button type="button" class="btn btn--ghost btn--lg grow" data-statement>${icon('report')}${t('st.btn')}</button>
+      </div>
+
+      <section class="section">
+        <div class="section__head"><h2 class="section__title">${t('st.tx')}</h2><span class="section__note num">${rows.length}</span></div>
+        <label class="field"><span class="sr-only">${t('st.search')}</span><input class="input" type="search" data-q2 value="${ui.q2}" placeholder="${t('st.search')}" /></label>
+        <div class="seg seg--wrap" role="group">${[['all', t('staff.allTypes')], ...PARTNER_TX_TYPES.map((k) => [k, t('partners.type.' + k)])].map(([k, l]) => html`<button type="button" data-type="${k}" aria-pressed="${String(k === ui.type)}">${l}</button>`)}</div>
+        ${rows.length ? html`<div class="panel panel--flush"><ul class="list">${rows.map((r) => html`<li><button type="button" class="item stmt-row" data-tx="${r.id}">
+          <span class="item__main"><span class="item__title"><span class="tag ${r.signed >= 0 ? 'tag--pos' : 'tag--neg'}">${t('partners.type.' + r.type)}</span>${fmtDate(r.date, { weekday: true })}</span>${r.note ? html`<span class="item__sub">${r.note}</span>` : ''}</span>
           <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(r.signed, { cur: false, sign: true, tone: true })}</span><span class="item__sub num">${formatAmount(r.balance)}</span></span>
-        </button></li>`)}</ul></div>` : emptyState({ icon: 'partners', title: t('partners.noTx') })}
+        </button></li>`)}</ul></div>` : html`<div class="panel">${emptyState({ icon: 'partners', title: t('st.noTx') })}</div>`}
       </section>
     </div>`);
   };
   draw();
+  const refocus = () => {
+    const n = root.querySelector('[data-q2]');
+    if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+  };
   const offs = [
-    on(root, 'click', '[data-period]', (e, el) => { ui.period = el.dataset.period; draw(); }),
+    on(root, 'click', '[data-sp]', (e, el) => { ui.period = el.dataset.sp; draw(); }),
+    on(root, 'change', '[data-ck]', (e, el) => { if (isISODate(el.value)) { ui.custom[el.dataset.ck] = el.value; draw(); } }),
     on(root, 'click', '[data-type]', (e, el) => { ui.type = el.dataset.type; draw(); }),
+    on(root, 'input', '[data-q2]', (e, el) => { ui.q2 = el.value; draw(); refocus(); }),
     on(root, 'click', '[data-add-tx]', () => openTxForm(partner)),
     on(root, 'click', '[data-tx]', (e, el) => openTxForm(partner, state.partnerTransactions.find((x) => x.id === el.dataset.tx))),
+    on(root, 'click', '[data-statement]', () => openStatementSheet({
+      title: `${t('st.btn')} · ${partner.name}`,
+      period: ui.period,
+      build: (from, to, lang) => partnerStatementDoc(partner, from, to, lang),
+      name: (from, to, lang) => fileName('statement', partner.name, from || 'all', to || '', lang),
+    })),
   ];
   const eb = document.querySelector('[data-edit-p]');
   const oe = () => openPartnerForm(partner);
@@ -125,6 +171,9 @@ function openPartnerForm(p = null) {
     body: html`<form class="stack-sm" novalidate>
       <label class="field"><span class="field__label">${t('f.name')}</span><input class="input" name="name" value="${p?.name || ''}" maxlength="60" required /></label>
       <label class="field"><span class="field__label">${t('f.share')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="share" inputmode="decimal" dir="ltr" value="${p?.share ?? ''}" maxlength="6" /></label>
+      <div class="field"><span class="field__label">${t('st.openingField')} <span class="field__hint">${t('c.optional')}</span></span>
+        <div class="money money--sm"><input class="input" name="opening" inputmode="decimal" value="${p?.openingBalance ? formatAmount(p.openingBalance) : ''}" placeholder="0" /><span class="money__cur">${globalThis.__currency}</span></div>
+        <span class="field__hint">${t('st.openingHint')}</span></div>
       <label class="field"><span class="field__label">${t('f.note')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="note" value="${p?.note || ''}" maxlength="120" /></label>
       <span class="field__error" hidden></span>
     </form>`,
@@ -141,7 +190,13 @@ function openPartnerForm(p = null) {
       if (!s.ok || s.value > 100) { err.hidden = false; err.textContent = t('err.number'); return; }
       share = s.value;
     }
-    const saved = await savePartner({ ...(p || {}), name, share, note: f.note.value.trim() });
+    let openingBalance = 0;
+    if (f.opening.value.trim()) {
+      const o = parseAmount(f.opening.value, { allowNegative: true });
+      if (!o.ok) { err.hidden = false; err.textContent = t(o.error); f.opening.focus(); return; }
+      openingBalance = o.value;
+    }
+    const saved = await savePartner({ ...(p || {}), name, share, openingBalance, note: f.note.value.trim() });
     sheet.close();
     toast(t('set.saved'));
     if (!p) location.hash = '#/partners/' + encodeURIComponent(saved.id);

@@ -6,7 +6,7 @@ import { toCents, fromCents } from './money.js';
 
 export const APP_ID = 'pharmacy-accountant-pwa';
 export const APP_NAME = 'محاسب الصيدلية | Comptable de Pharmacie';
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.1.0';
 export const SCHEMA_VERSION = 3;
 
 export const COLLECTIONS = [
@@ -160,6 +160,9 @@ export async function inspectBackup(raw) {
     date: e.date,
     appId: String(e.appId),
     type: e.type === 'out' ? 'out' : 'in',
+    // v3.1: what the movement represents (absent in older backups -> sale / withdrawal by type)
+    kind: (e.type === 'out' ? ['withdrawal', 'refund'] : ['sale', 'transfer', 'cashDeposit']).includes(e.kind) ? e.kind : (e.type === 'out' ? 'withdrawal' : 'sale'),
+    notDuplicate: e.notDuplicate === true,
     amount: Math.abs(N(e.amount)),
     note: e.note ? String(e.note) : '',
     createdAt: e.createdAt || nowISO(),
@@ -211,6 +214,7 @@ export async function inspectBackup(raw) {
     name: String(p.name),
     note: p.note ? String(p.note) : '',
     share: numLike(p.share) ? Math.max(0, Math.min(100, Number(p.share))) : null,
+    openingBalance: numLike(p.openingBalance) ? N(p.openingBalance) : 0,
     createdAt: p.createdAt || nowISO(),
     updatedAt: p.updatedAt || p.createdAt || nowISO(),
   }));

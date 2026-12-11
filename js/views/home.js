@@ -8,10 +8,10 @@ import { icon } from '../ui/icons.js';
 import { mountChart } from '../ui/chart.js';
 import { formatAmount } from '../core/money.js';
 import { previousRecord, summarize, sortAsc } from '../core/accounting.js';
-import { bankTotals } from '../core/ledgers.js';
+import { bankTotals, grandTotal, dayGrand, duplicateBankIds } from '../core/ledgers.js';
 import { parseISO, addDays, startOfMonth, endOfMonth } from '../core/dates.js';
 import { setTopbar } from '../app.js';
-import { delta, recordRow, openDayDetail, today, appName, appMark, openBankDaySheet } from './shared.js';
+import { delta, recordRow, openDayDetail, today, appName, appMark, openBankDaySheet, grandPanel } from './shared.js';
 
 export function mount({ root }) {
   const d = today();
@@ -56,6 +56,11 @@ export function mount({ root }) {
   const mTo = endOfMonth(d);
   const bt = bankTotals(state.bankAppEntries, state.bankApps.filter((a) => !a.hidden), mFrom, mTo);
   const bToday = bankTotals(state.bankAppEntries, state.bankApps, d, d);
+  const dup = duplicateBankIds(state.bankAppEntries);
+  const dayG = dayGrand(shown, state.bankAppEntries, dup);
+  dayG.detail = grandTotal([shown], state.bankAppEntries, shown.date, shown.date, dup).detail;
+  const gm = startOfMonth(shown.date);
+  const monthG = grandTotal(state.dailyRecords, state.bankAppEntries, gm, endOfMonth(shown.date), dup);
 
   const bankSub = (id) => {
     const todayNet = bToday.rows.find((x) => x.app.id === id)?.net || 0;
@@ -78,17 +83,21 @@ export function mount({ root }) {
             ${prev ? html`<span>${delta(shown.cashSalesResult, prev.cashSalesResult)} ${t('home.vsPrev', { date: fmtDate(prev.date, { year: false }) })}</span>` : ''}
             ${avg30 && last30.length > 2 ? html`<span>${t('home.vsAvg')}: <span class="amount num">${formatAmount(avg30)}</span></span>` : ''}
           </div>
-          <div class="hero__eq" aria-label="${t('f.equation')}">
-            <b class="amount num">${formatAmount(shown.currentBalance)}</b><i>+</i>
-            <b class="amount num">${formatAmount(shown.totalExpenses)}</b><i>−</i>
-            <b class="amount num">${formatAmount(shown.yesterdayBalance)}</b>
-            <span style="flex-basis:100%;font-size:11px">${t('f.equation')}</span>
+          <div class="hero__eq eqs" aria-label="${t('f.equation')}">
+            <span class="eqs__t"><small>${t('f.current')}</small><b>${formatAmount(shown.currentBalance)}</b></span>
+            <span class="eqs__t"><small>+ ${t('f.expenses')}</small><b>${formatAmount(shown.totalExpenses)}</b></span>
+            <span class="eqs__t"><small>− ${t('f.previousShort')}</small><b>${formatAmount(shown.yesterdayBalance)}</b></span>
           </div>
           <div class="hero__actions">
             ${isToday
               ? html`<a class="btn btn--ghost-hero" href="#/entry/${todayRec.id}">${icon('edit')}${t('home.edit')}</a><button type="button" class="btn btn--accent" data-day="${todayRec.id}">${t('c.details')}</button>`
               : html`<a class="btn btn--accent btn--lg" href="#/entry">${icon('plus')}${t('home.record')}</a>`}
           </div>
+        </section>
+
+        <section class="section" aria-labelledby="h-gt">
+          <div class="section__head"><h2 class="section__title" id="h-gt">${t('gt.title')}</h2><span class="section__note">${fmtDate(shown.date, { weekday: true, year: false })}</span></div>
+          ${grandPanel(dayG, { month: monthG, monthLabel: t('gt.month') })}
         </section>
 
         <section class="section" aria-labelledby="h-cash">

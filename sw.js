@@ -1,11 +1,12 @@
 // Service worker: offline-first app shell, runtime cache for web fonts.
-const VERSION = 'cp-v3.0.0-3';
+const VERSION = 'cp-v3.1.0-1';
 const SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/tokens.css',
   './css/app.css',
+  './css/report.css',
   './css/print.css',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -24,6 +25,10 @@ const SHELL = [
   './js/ui/icons.js',
   './js/ui/overlay.js',
   './js/ui/chart.js',
+  './js/report/engine.js',
+  './js/report/pdf.js',
+  './js/report/docs.js',
+  './js/report/viewer.js',
   './js/views/shared.js',
   './js/views/home.js',
   './js/views/entry.js',
@@ -36,7 +41,7 @@ const SHELL = [
   './js/views/settings.js',
   './js/views/more.js',
 ];
-const FONT_CACHE = 'cp-fonts-v1';
+const FONT_CACHE = 'cp-fonts-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
@@ -62,11 +67,13 @@ self.addEventListener('fetch', (e) => {
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     e.respondWith(
       caches.open(FONT_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        const net = fetch(req).then((res) => {
-          if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
+        // Fetched in CORS mode so the cached copy is readable by the page too (PDF export embeds
+        // the font); a CORS response also satisfies the stylesheet's own no-cors request.
+        const hit = await cache.match(req.url);
+        const net = fetch(new Request(req.url, { mode: 'cors', credentials: 'omit' })).then((res) => {
+          if (res.ok) cache.put(req.url, res.clone());
           return res;
-        }).catch(() => hit);
+        }).catch(() => hit || Response.error());
         return hit || net;
       }),
     );

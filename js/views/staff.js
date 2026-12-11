@@ -6,12 +6,14 @@ import { html, render, on, money, raw, initials } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openSheet, confirmDialog, toast } from '../ui/overlay.js';
 import { formatAmount, parseAmount, sum } from '../core/money.js';
-import { staffMonth, staffStatement, STAFF_TX_TYPES } from '../core/ledgers.js';
+import { staffMonth, staffStatement, staffLedger, balanceSide, STAFF_TX_TYPES } from '../core/ledgers.js';
+import { openStatementSheet, statementRange, STATEMENT_PERIODS } from '../report/viewer.js';
+import { staffStatementDoc, fileName } from '../report/docs.js';
 import { monthKey, isISODate } from '../core/dates.js';
 import { setTopbar } from '../app.js';
 import { emptyState, today, segmented } from './shared.js';
 
-const ui = { q: '', type: 'all', openMonths: new Set() };
+const ui = { q: '', q2: '', type: 'all', period: 'thisMonth', custom: {}, openMonths: new Set() };
 const thisMonth = () => monthKey(today());
 
 export function mount(ctx) {
@@ -36,10 +38,11 @@ function mountList({ root }) {
       ${state.employees.length ? html`
         <label class="field"><span class="sr-only">${t('staff.search')}</span>
           <input class="input" type="search" data-q value="${ui.q}" placeholder="${t('staff.search')}" /></label>
-        <div class="panel panel--flush"><ul class="list">${rows.length ? rows.map(({ e, month, st }) => html`<li><a class="item" href="#/staff/${encodeURIComponent(e.id)}">
+        <div class="panel panel--flush"><ul class="list">${rows.length ? rows.map(({ e, month, st }) => html`<li><a class="item item--wrap" href="#/staff/${encodeURIComponent(e.id)}">
           <span class="item__lead">${initials(e.name)}</span>
           <span class="item__main"><span class="item__title">${e.name}</span>
-            <span class="item__sub">${e.role || '—'} · ${formatAmount(e.monthlySalary)}${e.active === false ? ' · ' + t('staff.inactive') : ''}</span></span>
+            <span class="item__sub">${e.role || '—'}${e.active === false ? ' · ' + t('staff.inactive') : ''}</span>
+            <span class="item__sub">${t('f.salary')}: <span class="num">${formatAmount(e.monthlySalary)}</span></span></span>
           <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(month.remaining, { cur: false, cls: month.remaining < 0 ? 'neg' : '' })}</span>
             <span class="item__sub">${month.paid ? `${t('staff.paid')} ${formatAmount(month.paid)}` : t('staff.remaining')}</span></span>
           ${icon('chevron', 'chev')}</a></li>`) : html`<li><p class="muted" style="padding:16px">${t('c.noResults')}</p></li>`}</ul></div>`
@@ -75,62 +78,99 @@ function mountDetail({ root, params }) {
     title: emp.name, sub: emp.role || t('staff.title'), back: '#/staff',
     actions: html`<button type="button" class="icon-btn" data-edit-emp aria-label="${t('staff.edit')}">${icon('edit')}</button>`,
   });
+  if (!ui.period) ui.period = 'thisMonth';
+  const lastTxMonth = () => state.staffTransactions.filter((x) => x.employeeId === emp.id).reduce((m, x) => ((x.month || x.date.slice(0, 7)) > m ? (x.month || x.date.slice(0, 7)) : m), thisMonth());
+  const ledgerFor = () => {
+    const { from, to } = statementRange(ui.period, ui.custom);
+    // salary accrues only up to the current month (or the latest month with a transaction)
+    const cap = lastTxMonth();
+    const toM = to && to.slice(0, 7) < cap ? to.slice(0, 7) : cap;
+    return staffLedger(emp, state.staffTransactions, from ? from.slice(0, 7) : null, toM);
+  };
+
   const draw = () => {
-    const m = thisMonth();
-    const cur = staffMonth(emp, state.staffTransactions, m);
-    const st = staffStatement(emp, state.staffTransactions, m);
-    if (!ui.openMonths.size) ui.openMonths.add(m);
-    const typeFilter = (tx) => ui.type === 'all' || tx.type === ui.type;
+    const all = staffLedger(emp, state.staffTransactions, null, lastTxMonth());
+    const L = ledgerFor();
+    const side = balanceSide(all.closing);
+    const q = ui.q2.trim().toLowerCase();
+    const rows = [...L.rows].reverse().filter((r) => {
+      if (ui.type !== 'all' && r.type !== ui.type) return false;
+      if (!q) return true;
+      const label = r.kind === 'salary' ? t('st.salaryOf', { m: fmtMonth(r.month) }) : t('staff.type.' + r.type);
+      return [label, r.note || '', formatAmount(r.amount), String(r.amount), fmtDate(r.date)].join(' ').toLowerCase().includes(q);
+    });
     render(root, html`<div class="stack">
-      <div class="panel statement-head">
-        <span class="muted" style="font-size:var(--fs-13)">${t('staff.balance')} · ${st.balance >= 0 ? t('staff.owes') : t('staff.overpaid')}</span>
-        <span class="statement-head__amount ${st.balance < 0 ? 'neg' : ''}">${money(Math.abs(st.balance))}</span>
-        <span class="muted" style="font-size:var(--fs-12)">${t('f.salary')}: ${formatAmount(emp.monthlySalary)} · ${t('f.startMonth')}: ${fmtMonth(emp.startMonth || m)}</span>
+      <div class="panel panel--pad acct-head">
+        <div class="acct-head__top">
+          <div class="stack-sm" style="gap:4px;min-width:0">
+            <span class="acct-head__name">${emp.name}</span>
+            <span class="acct-head__meta"><span>${emp.role || '—'}</span><span>${t('f.salary')}: <b class="num">${formatAmount(emp.monthlySalary)}</b></span><span>${t('f.startMonth')}: ${fmtMonth(emp.startMonth || thisMonth())}</span>${emp.active === false ? html`<span class="tag">${t('staff.inactive')}</span>` : ''}</span>
+          </div>
+          <span class="item__lead" aria-hidden="true">${initials(emp.name)}</span>
+        </div>
+        <div class="stack-sm" style="gap:4px">
+          <span class="muted" style="font-size:var(--fs-13)">${t('st.current')}</span>
+          <span class="acct-head__balance ${all.closing < 0 ? 'neg' : ''}">${money(Math.abs(all.closing))}</span>
+          <span class="acct-side ${side === 'against' ? 'acct-side--against' : side === 'zero' ? 'acct-side--zero' : ''}">${t(side === 'for' ? 'st.empFor' : side === 'against' ? 'st.empAgainst' : 'st.empZero')}</span>
+        </div>
       </div>
-      <section class="section"><div class="section__head"><h2 class="section__title">${t('staff.thisMonth')} · ${fmtMonth(m)}</h2></div>
-        <div class="kv">
-          <div class="kv__cell"><span class="kv__label">${t('staff.due')}</span><span class="kv__value">${money(cur.due, { cur: false })}</span></div>
-          <div class="kv__cell"><span class="kv__label">${t('staff.paid')}</span><span class="kv__value">${money(cur.paid, { cur: false })}</span></div>
-          <div class="kv__cell"><span class="kv__label">${t('staff.remaining')}</span><span class="kv__value ${cur.remaining < 0 ? 'neg' : ''}">${money(cur.remaining, { cur: false })}</span></div>
-        </div></section>
-      <button type="button" class="btn btn--primary btn--lg" data-add-tx>${icon('plus')}${t('staff.addTx')}</button>
+
+      <div class="stack-sm stmt">
+        <div class="seg seg--wrap" role="group" aria-label="${t('st.period')}">${STATEMENT_PERIODS.map((k) => html`<button type="button" data-sp="${k}" aria-pressed="${String(k === ui.period)}">${t('st.' + k)}</button>`)}</div>
+        ${ui.period === 'custom' ? html`<div class="form-grid form-grid--2">
+          <label class="field"><span class="field__label">${t('period.from')}</span><input class="input" type="date" dir="ltr" data-ck="from" value="${statementRange('custom', ui.custom).from}" /></label>
+          <label class="field"><span class="field__label">${t('period.to')}</span><input class="input" type="date" dir="ltr" data-ck="to" value="${statementRange('custom', ui.custom).to}" /></label></div>` : ''}
+      </div>
+
+      <div class="kv kv--wrap">
+        <div class="kv__cell"><span class="kv__label">${t('st.opening')}</span><span class="kv__value">${money(L.opening, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.dues')}</span><span class="kv__value">${money(L.due, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.payments')}</span><span class="kv__value">${money(L.payment, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.advances')}</span><span class="kv__value">${money(L.advance, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.settlements')}</span><span class="kv__value">${money(L.settlement, { cur: false })}</span></div>
+        <div class="kv__cell"><span class="kv__label">${t('st.remaining')}</span><span class="kv__value ${L.closing < 0 ? 'neg' : ''}">${money(L.closing, { cur: false })}</span></div>
+      </div>
+      ${L.advance ? html`<p class="muted" style="font-size:var(--fs-12);margin-top:-8px">${t('st.advanceNote')}</p>` : ''}
+
+      <div class="row wrap" style="gap:var(--s-2)">
+        <button type="button" class="btn btn--primary btn--lg grow" data-add-tx>${icon('plus')}${t('staff.addTx')}</button>
+        <button type="button" class="btn btn--ghost btn--lg grow" data-statement>${icon('report')}${t('st.btn')}</button>
+      </div>
+
       <section class="section">
-        <div class="section__head"><h2 class="section__title">${t('staff.statement')}</h2></div>
-        ${segmented([['all', t('staff.allTypes')], ...STAFF_TX_TYPES.map((k) => [k, t('staff.type.' + k)])], ui.type, 'data-type')}
-        ${st.rows.map((r) => {
-          const open = ui.openMonths.has(r.month);
-          const txs = r.txs.filter(typeFilter);
-          return html`<section class="month">
-            <button type="button" class="month__head" data-month="${r.month}" aria-expanded="${String(open)}">
-              <span><span class="month__name">${fmtMonth(r.month)}</span><br /><span class="month__meta">${t('staff.due')} ${formatAmount(r.due)} · ${t('staff.paid')} ${formatAmount(r.paid)}</span></span>
-              <span class="month__sum"><b class="${r.remaining < 0 ? 'neg' : ''}">${money(r.remaining, { cur: false })}</b><span class="month__meta">${t('staff.balance')} ${formatAmount(r.balance)}</span></span>
-              ${icon('chevronDown', 'icon month__toggle')}
-            </button>
-            ${open ? html`<div class="month__body">
-              <div class="month__stats"><span>${t('f.salary')} <b class="num">${formatAmount(r.salary)}</b></span>
-                ${r.bonus ? html`<span>${t('staff.type.bonus')} <b class="num">+${formatAmount(r.bonus)}</b></span>` : ''}
-                ${r.deduction ? html`<span>${t('staff.type.deduction')} <b class="num">−${formatAmount(r.deduction)}</b></span>` : ''}
-                ${r.advance ? html`<span>${t('staff.type.advance')} <b class="num">${formatAmount(r.advance)}</b></span>` : ''}</div>
-              ${txs.length ? html`<ul class="list">${txs.map((tx) => html`<li><button type="button" class="item" data-tx="${tx.id}">
-                <span class="item__main"><span class="item__title">${t('staff.type.' + tx.type)}</span><span class="item__sub">${fmtDate(tx.date, { weekday: true })}${tx.note ? ' · ' + tx.note : ''}</span></span>
-                <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(['bonus'].includes(tx.type) ? tx.amount : -tx.amount, { cur: false, sign: tx.type === 'bonus' })}</span></span>
-              </button></li>`)}</ul>` : html`<p class="muted" style="padding:12px 16px;font-size:var(--fs-13)">${t('c.none')}</p>`}
-            </div>` : ''}
-          </section>`;
-        })}
+        <div class="section__head"><h2 class="section__title">${t('st.tx')}</h2><span class="section__note num">${rows.filter((r) => r.kind === 'tx').length}</span></div>
+        <label class="field"><span class="sr-only">${t('st.search')}</span><input class="input" type="search" data-q2 value="${ui.q2}" placeholder="${t('st.search')}" /></label>
+        <div class="seg seg--wrap" role="group">${[['all', t('staff.allTypes')], ...STAFF_TX_TYPES.map((k) => [k, t('staff.type.' + k)])].map(([k, l]) => html`<button type="button" data-type="${k}" aria-pressed="${String(k === ui.type)}">${l}</button>`)}</div>
+        ${rows.length ? html`<div class="panel panel--flush"><ul class="list">${rows.map((r) => r.kind === 'salary'
+          ? html`<li><div class="item stmt-row" style="min-height:48px;opacity:.85">
+              <span class="item__main"><span class="item__title"><span class="tag">${t('f.salary')}</span>${t('st.salaryOf', { m: fmtMonth(r.month) })}</span></span>
+              <span class="item__end"><span class="item__amount num" style="font-size:var(--fs-14)">+${formatAmount(r.amount)}</span><span class="item__sub num">${formatAmount(r.balance)}</span></span></div></li>`
+          : html`<li><button type="button" class="item stmt-row" data-tx="${r.tx.id}">
+              <span class="item__main"><span class="item__title"><span class="tag ${r.type === 'advance' ? 'tag--warn' : r.type === 'deduction' ? 'tag--neg' : r.type === 'bonus' ? 'tag--info' : 'tag--pos'}">${t('staff.type.' + r.type)}</span>${fmtDate(r.date, { weekday: true })}</span>
+                <span class="item__sub">${fmtMonth(r.month)}${r.note ? ' · ' + r.note : ''}</span></span>
+              <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(r.credit || -r.debit, { cur: false, sign: true })}</span><span class="item__sub num">${formatAmount(r.balance)}</span></span>
+            </button></li>`)}</ul></div>` : html`<div class="panel">${emptyState({ icon: 'users', title: t('st.noTx') })}</div>`}
       </section>
     </div>`);
   };
   draw();
+  const refocus = () => {
+    const n = root.querySelector('[data-q2]');
+    if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+  };
   const offs = [
     on(root, 'click', '[data-add-tx]', () => openTxForm(emp)),
     on(root, 'click', '[data-tx]', (e, el) => openTxForm(emp, state.staffTransactions.find((x) => x.id === el.dataset.tx))),
     on(root, 'click', '[data-type]', (e, el) => { ui.type = el.dataset.type; draw(); }),
-    on(root, 'click', '[data-month]', (e, el) => {
-      const k = el.dataset.month;
-      ui.openMonths.has(k) ? ui.openMonths.delete(k) : ui.openMonths.add(k);
-      draw();
-    }),
+    on(root, 'click', '[data-sp]', (e, el) => { ui.period = el.dataset.sp; draw(); }),
+    on(root, 'change', '[data-ck]', (e, el) => { if (isISODate(el.value)) { ui.custom[el.dataset.ck] = el.value; draw(); } }),
+    on(root, 'input', '[data-q2]', (e, el) => { ui.q2 = el.value; draw(); refocus(); }),
+    on(root, 'click', '[data-statement]', () => openStatementSheet({
+      title: `${t('st.btn')} · ${emp.name}`,
+      period: ui.period,
+      build: (from, to, lang) => staffStatementDoc(emp, from, to, lang),
+      name: (from, to, lang) => fileName('statement', emp.name, from ? from.slice(0, 7) : 'all', to ? to.slice(0, 7) : '', lang),
+    })),
   ];
   const eb = document.querySelector('[data-edit-emp]');
   const oe = () => openEmployeeForm(emp);
@@ -205,7 +245,7 @@ function openTxForm(emp, tx = null) {
   const updateHint = () => {
     const m = /^\d{4}-\d{2}$/.test(f.month.value) ? f.month.value : thisMonth();
     const s = staffMonth(emp, state.staffTransactions.filter((x) => x.id !== tx?.id), m);
-    hint.textContent = `${t('staff.remaining')} ${fmtMonth(m)}: ${formatAmount(s.remaining)}` + (f.type.value === 'settlement' ? ' · ' + t('staff.settleHint') : '');
+    hint.textContent = `${t('staff.remaining')} ${fmtMonth(m)}: ${formatAmount(s.remaining)}` + (f.type.value === 'settlement' || f.type.value === 'advance' || f.type.value === 'deduction' ? ' · ' + t('st.settleHint2') : '');
     return s;
   };
   updateHint();
@@ -220,7 +260,6 @@ function openTxForm(emp, tx = null) {
     if (!p.ok || p.value === 0) { err.hidden = false; err.textContent = t(p.ok ? 'err.zeroExpense' : p.error); f.amount.focus(); return; }
     if (!isISODate(f.date.value) || f.date.value > today()) { err.hidden = false; err.textContent = t('err.date'); return; }
     await saveStaffTx({ ...(tx || {}), employeeId: emp.id, type: f.type.value, amount: p.value, date: f.date.value, month: /^\d{4}-\d{2}$/.test(f.month.value) ? f.month.value : f.date.value.slice(0, 7), note: f.note.value.trim() });
-    ui.openMonths.add(f.month.value);
     sheet.close();
     toast(t('set.saved'));
   });

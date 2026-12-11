@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/report.css" />
   <link rel="stylesheet" href="css/print.css" />
   <script>
     // Apply saved theme before first paint to avoid a flash.
@@ -27,6 +28,8 @@
         var t = localStorage.getItem('cp-theme') || 'auto';
         var dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', dark ? '#0A1311' : '#F5F3ED');
         var l = localStorage.getItem('cp-lang');
         if (l === 'fr') { document.documentElement.lang = 'fr'; document.documentElement.dir = 'ltr'; }
       } catch (e) {}

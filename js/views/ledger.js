@@ -10,7 +10,8 @@ import { filterRange, groupBy, summarize, auditRecords, previousWindow } from '.
 import { buildBackup } from '../core/backup.js';
 import { isISODate } from '../core/dates.js';
 import { setTopbar, go } from '../app.js';
-import { periodRange, segmented, recordRow, openDayDetail, recordsCSV, emptyState, delta, today, periodFor } from './shared.js';
+import { periodRange, segmented, recordRow, openDayDetail, recordsCSV, emptyState, delta, today, periodFor, grandPanel } from './shared.js';
+import { grandTotal, duplicateBankIds } from '../core/ledgers.js';
 
 const ui = { period: 'month', custom: {}, open: new Set(), showIssues: false, chosen: false };
 
@@ -44,6 +45,9 @@ export function mount({ root, query }) {
     const prevSum = prevWin ? summarize(filterRange(state.dailyRecords, prevWin.from, prevWin.to)) : null;
     const issues = auditRecords(recs).filter((i) => i.type === 'chain' && recs.some((r) => r.date === i.prevDate));
     if (!ui.open.size && months[0]) ui.open.add(months[0].key);
+    const dup = duplicateBankIds(state.bankAppEntries);
+    const g = grandTotal(recs, state.bankAppEntries, from, to, dup);
+    const gm = (key) => grandTotal(recs, state.bankAppEntries, key + '-01', key + '-31', dup);
 
     render(root, html`<div class="stack">
       <div class="toolbar">
@@ -66,6 +70,8 @@ export function mount({ root, query }) {
         <div class="kv__cell"><span class="kv__label">${t('an.days')}</span><span class="kv__value num">${sum.days}</span></div>
       </div>
 
+      ${sum.days || g.bank ? grandPanel(g, { compact: true }) : ''}
+
       ${issues.length ? html`<div class="notice notice--warn">${icon('alert')}<div class="grow"><b>${t('ledger.issues')}</b> · ${t('set.integrityIssues', { n: issues.length })}
         <button type="button" class="btn btn--quiet btn--sm" data-issues style="margin-inline-start:4px">${ui.showIssues ? t('c.less') : t('c.details')}</button>
         ${ui.showIssues ? html`<ul style="margin:8px 0 0;padding-inline-start:18px">${issues.map((i) => html`<li><a href="#" data-day-date="${i.date}">${fmtDate(i.date)}</a>: ${t('f.previous')} ${formatAmount(i.found)} ≠ ${formatAmount(i.expected)} (${fmtDate(i.prevDate, { year: false })})</li>`)}</ul>` : ''}
@@ -84,6 +90,8 @@ export function mount({ root, query }) {
             <div class="month__stats">
               <span><span>${t('an.best')} · ${fmtDate(m.best.date, { year: false })}</span><b class="num">${formatAmount(m.best.cashSalesResult)}</b></span>
               <span><span>${t('an.worst')} · ${fmtDate(m.worst.date, { year: false })}</span><b class="num">${formatAmount(m.worst.cashSalesResult)}</b></span>
+              ${(() => { const x = gm(m.key); return html`<span><span>${t('gt.bankShort')}</span><b class="num t-bank">${formatAmount(x.bank)}</b></span>
+              <span><span>${t('gt.title')}</span><b class="num">${formatAmount(x.total)}</b></span>`; })()}
             </div>
             <ul class="list">${m.records.map((r) => recordRow(r, { maxSales }))}</ul>
           </div>` : ''}

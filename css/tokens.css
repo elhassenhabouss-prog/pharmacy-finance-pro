@@ -114,6 +114,8 @@
   --chart-grid: var(--ivory-300);
   --chart-muted: var(--ivory-400);
   --chart-2: #9A7B3F;
+  --chart-cash: #2E7D4F;
+  --chart-bank: #2C6CB0;
 }
 
 /* ---------- Dark: "Vault" — designed, not inverted ---------- */
@@ -127,7 +129,7 @@
   --line-strong: #2A3F39;
   --ink: #ECEAE2;
   --ink-2: #B4BEB9;
-  --ink-3: #8F9C96;
+  --ink-3: #9AA7A1;
   --ink-inverse: var(--green-950);
 
   --brand: var(--green-200);
@@ -156,9 +158,11 @@
 
   --chart-line: var(--green-200);
   --chart-fill: rgba(196, 229, 181, 0.1);
-  --chart-grid: #1E2F2A;
-  --chart-muted: #2E4640;
-  --chart-2: #D9B878;
+  --chart-grid: #2B403A;
+  --chart-muted: #557A6E;
+  --chart-2: #E3C68A;
+  --chart-cash: #7FCB9C;
+  --chart-bank: #7DB4E8;
 }
 
 /* Hero always uses ivory-on-green text in both themes */

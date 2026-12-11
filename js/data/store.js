@@ -276,6 +276,14 @@ export async function importData(data, mode = 'replace') {
       next[k] = [...map.values()];
     }
   }
+  // Backups made before logos existed carry no `logo` key: keep the logo this device has for that app id.
+  next.bankApps = next.bankApps.map((a) => {
+    if (a && !('logo' in a)) {
+      const mine = state.bankApps.find((x) => x.id === a.id);
+      if (mine?.logo) return { ...a, logo: mine.logo };
+    }
+    return a;
+  });
   const settings = mode === 'replace' ? { ...state.settings, ...data.settings } : { ...data.settings, ...state.settings };
   // keep the user's interface preferences from this device
   for (const k of ['lang', 'theme']) if (state.settings[k]) settings[k] = state.settings[k];

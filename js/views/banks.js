@@ -1,10 +1,11 @@
 // Bank applications: separate from the cash box.
 
-import { state, saveBankApp, deleteBankApp, reorderBankApps } from '../data/store.js';
+import { state, saveBankApp, deleteBankApp, reorderBankApps, subscribe } from '../data/store.js';
 import { t, fmtDate, fmtMonth, getLang } from '../i18n.js';
 import { html, render, on, money, raw } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openSheet, confirmDialog, toast } from '../ui/overlay.js';
+import { compressLogo, LOGO_TYPES } from '../ui/image.js';
 import { mountChart } from '../ui/chart.js';
 import { formatAmount, parseAmount } from '../core/money.js';
 import { bankTotals, bankBalance, bankByMonth, bankEntryType, bankEligible, duplicateBankIds } from '../core/ledgers.js';
@@ -163,18 +164,22 @@ function mountDetail({ root, params }) {
 function openManage() {
   const body = () => html`<div class="stack-sm">
     <div class="panel panel--flush"><ul class="list">${state.bankApps.map((a, i) => html`<li><div class="item">
-      ${appMark(a)}
+      <button type="button" class="logo-hit" data-edit="${a.id}" aria-label="${t('logo.title')} · ${appName(a)}">${appMark(a)}</button>
       <span class="item__main"><span class="item__title">${appName(a)}</span><span class="item__sub">${a.hidden ? t('banks.hidden') : ''}</span></span>
       <button type="button" class="icon-btn" data-up="${a.id}" aria-label="${t('banks.moveUp')}" ${i === 0 ? raw('disabled style="opacity:.3"') : ''}>${icon('arrowUpDown')}</button>
       <button type="button" class="icon-btn" data-toggle="${a.id}" aria-label="${a.hidden ? t('banks.show') : t('banks.hide')}">${icon(a.hidden ? 'eyeOff' : 'eye')}</button>
       <button type="button" class="icon-btn" data-edit="${a.id}" aria-label="${t('c.edit')}">${icon('edit')}</button>
     </div></li>`)}</ul></div>
   </div>`;
+  let unsub = null;
   const sheet = openSheet({
     title: t('banks.manage'),
     body: body(),
     foot: html`<button type="button" class="btn btn--primary" data-new>${icon('plus')}${t('banks.add')}</button>`,
+    onClose: () => unsub?.(),
   });
+  // keep the list current after an app is added, renamed or gets a new logo
+  unsub = subscribe((what) => { if (what === 'bankApps' || what === 'all') sheet.setBody(body()); });
   sheet.el.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -198,6 +203,10 @@ function openAppForm(app = null) {
   const sheet = openSheet({
     title: app ? t('banks.editApp') : t('banks.add'),
     body: html`<form class="stack-sm" novalidate>
+      <div class="field"><span class="field__label">${t('logo.title')}</span>
+        <div class="logo-pick" data-logo-box></div>
+        <input type="file" accept="${LOGO_TYPES.join(',')},.png,.jpg,.jpeg,.webp" data-logo-file hidden />
+      </div>
       <label class="field"><span class="field__label">${t('f.nameAr')}</span><input class="input" name="nameAr" value="${app?.nameAr || ''}" maxlength="40" required /></label>
       <label class="field"><span class="field__label">${t('f.nameFr')}</span><input class="input" name="nameFr" value="${app?.nameFr || ''}" maxlength="40" dir="ltr" /></label>
       <div class="field"><span class="field__label">${t('f.opening')}</span>
@@ -211,6 +220,49 @@ function openAppForm(app = null) {
   });
   const f = sheet.el.querySelector('form');
   const err = sheet.el.querySelector('.field__error');
+
+  // ---- logo: picked, previewed, applied only on save
+  let logo = app?.logo || null;
+  let note = '';
+  let noteErr = false;
+  const box = sheet.el.querySelector('[data-logo-box]');
+  const fileInput = sheet.el.querySelector('[data-logo-file]');
+  const preview = () => {
+    const current = { ...(app || {}), nameAr: f.nameAr.value || app?.nameAr || '?', nameFr: f.nameFr.value || app?.nameFr, color: f.querySelector('[name=color]:checked')?.value || color, logo };
+    box.innerHTML = html`
+      <span class="logo-pick__tile">${appMark(current, { size: 'xl' })}</span>
+      <span class="logo-pick__side">
+        <span class="logo-pick__row">${appMark(current)}<span class="logo-pick__name">${appName(current)}</span></span>
+        <span class="logo-pick__actions">
+          <button type="button" class="btn btn--ghost btn--sm" data-logo-pick>${icon('upload')}${logo ? t('logo.change') : t('logo.add')}</button>
+          ${logo ? html`<button type="button" class="btn btn--quiet btn--sm" data-logo-rm>${icon('trash')}${t('logo.remove')}</button>` : ''}
+        </span>
+        <span class="field__hint ${noteErr ? 'field__hint--err' : ''}" role="status">${note || t('logo.hint')}</span>
+      </span>`.value;
+  };
+  preview();
+  f.addEventListener('input', (e) => { if (e.target.name === 'nameAr' || e.target.name === 'nameFr') preview(); });
+  f.addEventListener('change', (e) => { if (e.target.name === 'color') preview(); });
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-logo-pick]')) fileInput.click();
+    if (e.target.closest('[data-logo-rm]')) { logo = null; note = t('logo.removed'); noteErr = false; preview(); }
+  });
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    note = t('logo.working'); noteErr = false; preview();
+    try {
+      const r = await compressLogo(file);
+      logo = r.dataURL;
+      note = t('logo.ready', { w: r.width, h: r.height, kb: Math.max(1, Math.round(r.bytes / 1024)) });
+    } catch (ex) {
+      note = t('logo.err.' + (ex.code || 'decode'));
+      noteErr = true;
+    }
+    preview();
+  });
+
   sheet.el.querySelector('[data-save]').addEventListener('click', async () => {
     const nameAr = f.nameAr.value.trim();
     const nameFr = f.nameFr.value.trim();
@@ -223,7 +275,7 @@ function openAppForm(app = null) {
     }
     const colorVal = f.querySelector('[name=color]:checked')?.value || color;
     const base = app || { id: slugId(nameFr || nameAr) };
-    await saveBankApp({ ...base, nameAr: nameAr || nameFr, nameFr: nameFr || nameAr, color: colorVal, openingBalance: opening });
+    await saveBankApp({ ...base, nameAr: nameAr || nameFr, nameFr: nameFr || nameAr, color: colorVal, openingBalance: opening, logo });
     sheet.close();
     toast(t('set.saved'));
   });

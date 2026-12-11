@@ -12,7 +12,7 @@ import {
 import { bankTotals, bankByMonth, grandTotal, duplicateBankIds } from '../core/ledgers.js';
 import { weekday, parseISO, addDays, startOfWeek } from '../core/dates.js';
 import { setTopbar } from '../app.js';
-import { periodRange, segmented, delta, openDayDetail, emptyState, appName, today, grandPanel } from './shared.js';
+import { periodRange, segmented, delta, openDayDetail, emptyState, appName, appMark, today, grandPanel } from './shared.js';
 
 const ui = { gran: 'day', period: '3m', custom: {}, table: false };
 
@@ -122,7 +122,7 @@ export function mount({ root }) {
           <div class="row row--between"><span class="muted" style="font-size:var(--fs-13)">${t('banks.net')}</span><b style="font-size:var(--fs-22)">${money(bt.net)}</b></div>
           ${bm.length > 1 ? html`<div id="an-banks"></div>` : ''}
           <ul class="list">${bt.rows.map((r) => html`<li><a class="item" href="#/banks/${encodeURIComponent(r.app.id)}" style="padding-inline:0;min-height:52px">
-            <span class="dot" style="background:${r.app.color}"></span>
+            ${appMark(r.app, { size: 'sm' })}
             <span class="item__main"><span class="item__title">${appName(r.app)}</span><span class="sharebar" style="height:6px;max-width:280px"><span style="width:${(r.share * 100).toFixed(1)}%;background:${r.app.color}"></span></span></span>
             <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(r.net, { cur: false })}</span><span class="item__sub num">${Math.round(r.share * 100)}% · ${r.count}</span></span></a></li>`)}</ul>
         </div>` : html`<div class="panel">${emptyState({ icon: 'bank', title: t('banks.none') })}</div>`}

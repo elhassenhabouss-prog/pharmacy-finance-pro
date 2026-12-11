@@ -113,7 +113,7 @@ function renderShell() {
 function updateFoot() {
   const foot = document.getElementById('side-foot');
   if (!foot) return;
-  foot.textContent = navigator.onLine ? `v3.1 · ${t('set.installed')}` : t('c.offline');
+  foot.textContent = navigator.onLine ? `v3.2 · ${t('set.installed')}` : t('c.offline');
 }
 
 function onScroll() {

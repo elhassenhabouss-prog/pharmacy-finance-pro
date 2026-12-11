@@ -6,8 +6,15 @@ import { toCents, fromCents } from './money.js';
 
 export const APP_ID = 'pharmacy-accountant-pwa';
 export const APP_NAME = 'محاسب الصيدلية | Comptable de Pharmacie';
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '3.2.0';
 export const SCHEMA_VERSION = 3;
+
+/** Largest accepted bank-app logo, as a data-URL string (≈ 300 KB of image). */
+export const LOGO_MAX_CHARS = 420000;
+/** A bank-app logo is an embedded PNG, JPEG or WebP image (never an external link). */
+export function isLogoDataURL(v) {
+  return typeof v === 'string' && v.length <= LOGO_MAX_CHARS && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(v);
+}
 
 export const COLLECTIONS = [
   'dailyRecords',
@@ -141,6 +148,9 @@ export async function inspectBackup(raw) {
     hidden: !!a.hidden,
     isDefault: !!a.isDefault,
     openingBalance: numLike(a.openingBalance) ? N(a.openingBalance) : null,
+    // v3.2: custom logo (embedded image, tied to the app id). Older backups have no
+    // `logo` key at all; leaving it out lets the import keep the logo already on the device.
+    ...('logo' in a ? { logo: isLogoDataURL(a.logo) ? a.logo : null } : {}),
     updatedAt: a.updatedAt || nowISO(),
   }));
   const appIds = new Set(apps.map((a) => a.id));

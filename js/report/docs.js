@@ -205,7 +205,7 @@ export function financialReport(o) {
             const kind = bankEntryKind(e);
             const isDup = dup.has(e.id);
             const counted = isDup ? 0 : kind === 'sale' ? e.amount : kind === 'refund' ? -e.amount : 0;
-            return { cells: [esc(appLabel(e.appId, k.L)), `<span class="rp-tag ${isDup ? 'rp-tag--neg' : kind === 'sale' ? 'rp-tag--bank' : ''}">${esc(isDup ? k.T('bk.dup') : k.T('bk.' + kind))}</span>`, k.N(bankEntryType(e) === 'out' ? -e.amount : e.amount), k.N(counted)] };
+            return { cells: [appCell(e.appId, k.L), `<span class="rp-tag ${isDup ? 'rp-tag--neg' : kind === 'sale' ? 'rp-tag--bank' : ''}">${esc(isDup ? k.T('bk.dup') : k.T('bk.' + kind))}</span>`, k.N(bankEntryType(e) === 'out' ? -e.amount : e.amount), k.N(counted)] };
           }),
           total: { cells: [esc(k.T('rep.total')), '', '', k.N(g.bank)] },
         } });
@@ -297,7 +297,7 @@ export function financialReport(o) {
     B.push({ table: {
       title: k.T('rep.bankDetail'), note: k.T('home.banksNote'),
       cols: [{ label: k.T('banks.title') }, { label: k.T('bk.sale'), num: true }, { label: k.T('bk.refund'), num: true }, { label: k.T('gt.excluded'), num: true }, { label: k.T('gt.bankShort'), num: true, cls: 'c-bank' }, { label: k.T('gt.share'), num: true }],
-      rows: rows.map(({ a, b }) => ({ cells: [esc(appLabel(a.id, k.L)), k.N(b.sales), k.N(b.refunds), k.N(b.excluded), k.N(b.eligible), `<span class="n">${g.bank > 0 ? ((b.eligible / g.bank) * 100).toFixed(1) : '0'}%</span>`] })),
+      rows: rows.map(({ a, b }) => ({ cells: [appCell(a.id, k.L), k.N(b.sales), k.N(b.refunds), k.N(b.excluded), k.N(b.eligible), `<span class="n">${g.bank > 0 ? ((b.eligible / g.bank) * 100).toFixed(1) : '0'}%</span>`] })),
       total: { cells: [esc(k.T('rep.total')), k.N(bank.sales), k.N(bank.refunds), k.N(bank.excluded), k.N(bank.eligible), '<span class="n">100%</span>'] },
     } });
     if (bank.duplicateCount) B.push({ html: `<p class="rp-note" style="color:${COLORS.neg};margin:-8px 0 14px">${esc(k.T('gt.dupWarn', { n: bank.duplicateCount }))}</p>` });
@@ -317,6 +317,14 @@ function appLabel(id, L) {
   const a = state.bankApps.find((x) => x.id === id);
   if (!a) return id;
   return (L === 'fr' ? a.nameFr || a.nameAr : a.nameAr || a.nameFr) || id;
+}
+
+/** Table cell for a bank app: the user's logo (embedded data URL, so it travels inside the PDF) or a colour chip, then the name. */
+function appCell(id, L) {
+  const a = state.bankApps.find((x) => x.id === id);
+  const name = esc(appLabel(id, L));
+  if (a?.logo && /^data:image\/(png|jpeg|webp);base64,/.test(a.logo)) return `<span class="rp-app"><span class="rp-app__logo"><img src="${a.logo}" alt="" /></span><span>${name}</span></span>`;
+  return `<span class="rp-app"><span class="rp-app__chip" style="background:${/^#[0-9a-f]{6}$/i.test(a?.color || '') ? a.color : '#8A9590'}"></span><span>${name}</span></span>`;
 }
 
 const round2 = (v) => Math.round(v * 100) / 100;

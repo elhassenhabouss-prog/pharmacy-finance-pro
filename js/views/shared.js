@@ -129,7 +129,7 @@ export function openDayDetail(id, { go } = {}) {
         </section>
         ${banksDay.length ? html`<section class="section">
           <div class="section__head"><h3 class="section__title">${t('home.banks')}</h3><span class="section__note">${t('home.banksNote')}</span></div>
-          <div class="panel"><ul class="list">${banksDay.map((e) => { const a = state.bankApps.find((x) => x.id === e.appId); return html`<li><div class="item" style="min-height:48px"><span class="dot" style="background:${a?.color || '#888'}"></span><span class="item__main"><span class="item__title">${appName(a) || e.appId} ${kindTag(e, dupDay)}</span></span><span class="item__end">${money(e.type === 'out' ? -e.amount : e.amount, { cur: false })}</span></div></li>`; })}</ul></div>
+          <div class="panel"><ul class="list">${banksDay.map((e) => { const a = state.bankApps.find((x) => x.id === e.appId); return html`<li><div class="item" style="min-height:48px">${appMark(a, { size: 'sm' })}<span class="item__main"><span class="item__title">${appName(a) || e.appId} ${kindTag(e, dupDay)}</span></span><span class="item__end">${money(e.type === 'out' ? -e.amount : e.amount, { cur: false })}</span></div></li>`; })}</ul></div>
         </section>` : ''}
         ${(r.history || []).length ? html`<section class="section">
           <h3 class="section__title">${t('entry.history')}</h3>
@@ -155,9 +155,12 @@ export function appName(a) {
   return getLang() === 'fr' ? a.nameFr || a.nameAr : a.nameAr || a.nameFr;
 }
 
-export function appMark(a) {
+/** App icon: the user's logo when there is one, otherwise the coloured initials tile. */
+export function appMark(a, { size = '' } = {}) {
+  const cls = 'app-mark' + (size ? ' app-mark--' + size : '');
+  if (a?.logo) return html`<span class="${cls} app-mark--logo" aria-hidden="true"><img src="${a.logo}" alt="" decoding="async" /></span>`;
   const label = (a?.shortName || appName(a) || '?').replace(/\s+/g, '').slice(0, 2).toUpperCase();
-  return html`<span class="app-mark" style="background:${a?.color || '#888'}" aria-hidden="true">${label}</span>`;
+  return html`<span class="${cls}" style="background:${a?.color || '#888'}" aria-hidden="true">${label}</span>`;
 }
 
 // ---------------- bank day entry sheet ----------------

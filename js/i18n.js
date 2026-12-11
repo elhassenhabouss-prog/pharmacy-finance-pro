@@ -277,6 +277,11 @@ Object.assign(ar, {
   'st.edit': 'تعديل', 'st.preview': 'معاينة الكشف', 'st.accountOf': 'حساب {name}', 'st.balanceFor': 'لصالح', 'st.balanceAgainst': 'على',
   'st.settleCash': 'تسوية نقدية', 'st.settleHint2': 'التسوية مبلغ نقدي يغلق المتبقي. السلفة تُحتسب مرة واحدة ولا تُسجَّل معها خصمًا.',
   'an.trendNA': 'بيانات غير كافية لتحديد الاتجاه',
+  'logo.title': 'الشعار', 'logo.add': 'إضافة شعار من الصور', 'logo.change': 'تغيير الشعار', 'logo.remove': 'إزالة الشعار',
+  'logo.hint': 'PNG أو JPG أو WebP · تُضغط الصورة على جهازك دون تشويه. يُطبَّق بعد الحفظ.',
+  'logo.working': 'جارٍ تجهيز الصورة…', 'logo.ready': 'معاينة: {w}×{h} بكسل · {kb} ك.ب — احفظ لتطبيق الشعار',
+  'logo.removed': 'ستعود الأيقونة الافتراضية بعد الحفظ', 'logo.err.type': 'صيغة غير مدعومة. اختر صورة PNG أو JPG أو WebP',
+  'logo.err.decode': 'تعذّرت قراءة الصورة. جرّب صورة أخرى', 'logo.err.size': 'الصورة كبيرة جدًا حتى بعد الضغط. جرّب صورة أبسط', 'logo.err.none': 'لم تُختر صورة',
 });
 Object.assign(fr, {
   'gt.title': 'Recette globale', 'gt.cash': 'Ventes en espèces', 'gt.bank': 'Ventes bancaires retenues', 'gt.bankShort': 'Bancaires retenues',
@@ -312,6 +317,11 @@ Object.assign(fr, {
   'st.edit': 'Modifier', 'st.preview': 'Aperçu du relevé', 'st.accountOf': 'Compte de {name}', 'st.balanceFor': 'En faveur', 'st.balanceAgainst': 'À charge',
   'st.settleCash': 'Règlement en espèces', 'st.settleHint2': 'Le règlement est un versement qui solde le reste. Une avance compte une seule fois : pas de retenue en plus.',
   'an.trendNA': 'Données insuffisantes pour dégager une tendance',
+  'logo.title': 'Logo', 'logo.add': 'Ajouter un logo depuis la galerie', 'logo.change': 'Changer le logo', 'logo.remove': 'Retirer le logo',
+  'logo.hint': 'PNG, JPG ou WebP · l’image est compressée sur l’appareil, sans déformation. Appliqué à l’enregistrement.',
+  'logo.working': 'Préparation de l’image…', 'logo.ready': 'Aperçu : {w}×{h} px · {kb} Ko — enregistrez pour appliquer',
+  'logo.removed': 'L’icône par défaut reviendra à l’enregistrement', 'logo.err.type': 'Format non pris en charge. Choisissez une image PNG, JPG ou WebP',
+  'logo.err.decode': 'Image illisible. Essayez une autre image', 'logo.err.size': 'Image trop lourde même après compression. Essayez une image plus simple', 'logo.err.none': 'Aucune image choisie',
 });
 
 const DICTS = { ar, fr };

@@ -6,7 +6,7 @@ import { toCents, fromCents } from './money.js';
 
 export const APP_ID = 'pharmacy-accountant-pwa';
 export const APP_NAME = 'محاسب الصيدلية | Comptable de Pharmacie';
-export const APP_VERSION = '3.2.0';
+export const APP_VERSION = '3.3.0';
 export const SCHEMA_VERSION = 3;
 
 /** Largest accepted bank-app logo, as a data-URL string (≈ 300 KB of image). */

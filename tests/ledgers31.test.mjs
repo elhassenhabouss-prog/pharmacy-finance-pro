@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeResult } from '../js/core/accounting.js';
 import {
-  bankEligible, grandTotal, dayGrand, duplicateBankIds, bankEntryKind,
+  grandTotal, dayGrand, duplicateBankIds, bankEntryKind,
   staffLedger, staffStatement, partnerLedger, partnerStatement, balanceSide,
 } from '../js/core/ledgers.js';
 import { inspectBackup, buildBackup } from '../js/core/backup.js';
+import { bankInRange } from '../js/core/collections.js';
 
 const rec = (date, current, expenses, yesterday) => ({
   id: 'r' + date, date, currentBalance: current, totalExpenses: expenses, yesterdayBalance: yesterday,
@@ -36,35 +37,29 @@ test('bank entries never change the cash equation', () => {
   assert.equal(r.cashSalesResult, before);
 });
 
-test('transfers, cash deposits, withdrawals and duplicates are excluded; refunds are subtracted', () => {
+test('v3.3: only plain collections are summed; older special movements and duplicates go to review', () => {
   const d = '2026-04-02';
   const entries = [
-    ent(d, 'bankily', 100000),                                   // sale
+    ent(d, 'bankily', 100000),                                   // collection
     ent(d, 'bankily', 100000),                                   // identical -> probable duplicate
-    ent(d, 'masrvi', 50000, { kind: 'transfer' }),               // internal transfer
-    ent(d, 'sedad', 30000, { kind: 'cashDeposit' }),             // cash already counted
-    ent(d, 'bim', 20000, { type: 'out' }),                       // withdrawal (default for out)
-    ent(d, 'bci', 5000, { type: 'out', kind: 'refund' }),        // refund
+    ent(d, 'masrvi', 50000, { kind: 'transfer' }),               // v3.1 internal transfer
+    ent(d, 'sedad', 30000, { kind: 'cashDeposit' }),             // v3.1 cash deposit
+    ent(d, 'bim', 20000, { type: 'out' }),                       // v3.1 withdrawal
+    ent(d, 'bci', 5000, { type: 'out', kind: 'refund' }),        // v3.1 refund
   ];
-  const b = bankEligible(entries, d, d);
-  assert.equal(b.sales, 100000);
-  assert.equal(b.refunds, 5000);
-  assert.equal(b.eligible, 95000);
-  assert.equal(b.duplicateCount, 1);
-  assert.equal(b.duplicates, 100000);
-  assert.equal(b.transfers, 50000);
-  assert.equal(b.cashDeposits, 30000);
-  assert.equal(b.withdrawals, 20000);
-  assert.equal(b.excluded, 200000);
-  assert.equal(b.byApp.get('bankily'), 100000);
-  assert.equal(b.byApp.get('bci'), -5000);
+  const b = bankInRange(entries, d, d);
+  assert.equal(b.total, 100000, 'nothing ambiguous is converted into sales');
+  assert.equal(b.review.length, 5);
+  assert.deepEqual(b.review.map((r) => r.reason).sort(), ['cashDeposit', 'duplicate', 'refund', 'transfer', 'withdrawal']);
+  assert.equal(b.byApp.get('bankily').amount, 100000);
+  assert.equal(b.byApp.has('bci'), false);
 });
 
 test('a confirmed identical entry is not treated as a duplicate', () => {
   const d = '2026-04-03';
   const entries = [ent(d, 'bankily', 7000), ent(d, 'bankily', 7000, { notDuplicate: true })];
   assert.equal(duplicateBankIds(entries).size, 0);
-  assert.equal(bankEligible(entries).eligible, 14000);
+  assert.equal(bankInRange(entries).total, 14000);
 });
 
 test('entries from older versions default to sale / withdrawal', () => {

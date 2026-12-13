@@ -24,10 +24,10 @@ const ROUTES = {
 
 const NAV = [
   { group: 'nav.daily', items: [['home', 'home'], ['ledger', 'ledger'], ['entry', 'plus']] },
-  { group: 'nav.accounts', items: [['banks', 'bank'], ['staff', 'users'], ['partners', 'partners']] },
+  { group: 'nav.accounts', items: [['banks', 'payApp'], ['staff', 'users'], ['partners', 'partners']] },
   { group: 'nav.insight', items: [['analytics', 'chart'], ['reports', 'report']] },
 ];
-const TABS = [['home', 'home'], ['ledger', 'ledger'], ['entry', 'plus'], ['banks', 'bank'], ['more', 'more']];
+const TABS = [['home', 'home'], ['ledger', 'ledger'], ['entry', 'plus'], ['banks', 'payApp'], ['more', 'more']];
 const MORE_CHILDREN = new Set(['more', 'staff', 'partners', 'analytics', 'reports', 'settings']);
 
 let current = null; // { name, view, teardown }
@@ -113,7 +113,7 @@ function renderShell() {
 function updateFoot() {
   const foot = document.getElementById('side-foot');
   if (!foot) return;
-  foot.textContent = navigator.onLine ? `v3.2 · ${t('set.installed')}` : t('c.offline');
+  foot.textContent = navigator.onLine ? `v3.3 · ${t('set.installed')}` : t('c.offline');
 }
 
 function onScroll() {

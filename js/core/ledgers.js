@@ -5,106 +5,24 @@ import { toCents, fromCents } from './money.js';
 import { inRange, monthKey, addMonths } from './dates.js';
 
 // ---------------- Bank applications ----------------
+// The collection rules live in collections.js (single source of truth); these are thin wrappers
+// kept for callers and tests written before v3.3.
 
+import { BANK_KINDS, bankEntryType, bankEntryKind, duplicateBankIds, periodFigures, dayFigures } from './collections.js';
+
+export { BANK_KINDS, bankEntryType, bankEntryKind, duplicateBankIds };
 export const BANK_ENTRY_TYPES = ['in', 'out'];
 
-export function bankEntryType(e) {
-  return e.type === 'out' ? 'out' : 'in';
+/** Total collections = cash sales + app collections over [from, to]. Not a profit figure. */
+export function grandTotal(records, entries, from = null, to = null) {
+  const p = periodFigures(records, entries, from, to);
+  return { cash: p.cash, bank: p.bank, total: p.total, cashShare: p.cashShare, bankShare: p.bankShare, detail: p };
 }
 
-// What a bank movement represents, for the "total collections" indicator.
-//   in : sale (customer paid through the app — counts) | transfer (internal move between
-//        accounts — excluded) | cashDeposit (cash already counted in the cash box — excluded)
-//   out: withdrawal (money moved out — not a sale reversal, excluded) | refund (customer refund — subtracted)
-export const BANK_KINDS = { in: ['sale', 'transfer', 'cashDeposit'], out: ['withdrawal', 'refund'] };
-
-export function bankEntryKind(e) {
-  const type = bankEntryType(e);
-  return BANK_KINDS[type].includes(e.kind) ? e.kind : type === 'in' ? 'sale' : 'withdrawal';
-}
-
-/**
- * Ids of probable duplicate entries: same app, date, type, kind and amount as an earlier entry.
- * Entries are recorded as one daily total per app, so an identical second entry is almost always a
- * double entry. The user can confirm a real one with `notDuplicate: true`.
- */
-export function duplicateBankIds(entries) {
-  const seen = new Set();
-  const dup = new Set();
-  const sorted = [...entries].sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? -1 : (a.createdAt || '') > (b.createdAt || '') ? 1 : a.id < b.id ? -1 : 1));
-  for (const e of sorted) {
-    const k = [e.appId, e.date, bankEntryType(e), bankEntryKind(e), toCents(e.amount)].join('|');
-    if (seen.has(k) && !e.notDuplicate) dup.add(e.id);
-    seen.add(k);
-  }
-  return dup;
-}
-
-/**
- * Bank sales that may be added to cash sales: sales − refunds, excluding internal transfers,
- * cash deposits, withdrawals and probable duplicates. Returns cents-exact unit amounts.
- */
-export function bankEligible(entries, from = null, to = null, dupIds = duplicateBankIds(entries)) {
-  let salesC = 0, refundsC = 0, transfersC = 0, depositsC = 0, withdrawalsC = 0, dupC = 0, dupCount = 0;
-  const byDate = new Map();
-  const byApp = new Map();
-  for (const e of entries) {
-    if (!inRange(e.date, from, to)) continue;
-    const c = toCents(e.amount);
-    if (dupIds.has(e.id)) { dupC += c; dupCount++; continue; }
-    const kind = bankEntryKind(e);
-    let eligible = 0;
-    if (kind === 'sale') { salesC += c; eligible = c; }
-    else if (kind === 'refund') { refundsC += c; eligible = -c; }
-    else if (kind === 'transfer') transfersC += c;
-    else if (kind === 'cashDeposit') depositsC += c;
-    else withdrawalsC += c;
-    if (eligible) {
-      byDate.set(e.date, (byDate.get(e.date) || 0) + eligible);
-      byApp.set(e.appId, (byApp.get(e.appId) || 0) + eligible);
-    }
-  }
-  const map = (m) => new Map([...m].map(([k, v]) => [k, fromCents(v)]));
-  return {
-    sales: fromCents(salesC),
-    refunds: fromCents(refundsC),
-    transfers: fromCents(transfersC),
-    cashDeposits: fromCents(depositsC),
-    withdrawals: fromCents(withdrawalsC),
-    duplicates: fromCents(dupC),
-    duplicateCount: dupCount,
-    excluded: fromCents(transfersC + depositsC + withdrawalsC + dupC),
-    eligible: fromCents(salesC - refundsC),
-    byDate: map(byDate),
-    byApp: map(byApp),
-  };
-}
-
-/**
- * Total collections = cash sales (cash-box equation, unchanged) + eligible bank sales.
- * Not a profit figure: expenses are already inside the cash equation and are not deducted again.
- */
-export function grandTotal(records, entries, from = null, to = null, dupIds) {
-  let cashC = 0;
-  for (const r of records) if (inRange(r.date, from, to)) cashC += toCents(r.cashSalesResult);
-  const bank = bankEligible(entries, from, to, dupIds);
-  const bankC = toCents(bank.eligible);
-  const totalC = cashC + bankC;
-  const pos = Math.max(0, cashC) + Math.max(0, bankC);
-  return {
-    cash: fromCents(cashC),
-    bank: bank.eligible,
-    total: fromCents(totalC),
-    cashShare: pos ? Math.max(0, cashC) / pos : 0,
-    bankShare: pos ? Math.max(0, bankC) / pos : 0,
-    detail: bank,
-  };
-}
-
-/** Grand total for one day: the day's cash result + that day's eligible bank sales. */
-export function dayGrand(record, entries, dupIds) {
-  const bank = bankEligible(entries, record.date, record.date, dupIds).eligible;
-  return { cash: record.cashSalesResult, bank, total: fromCents(toCents(record.cashSalesResult) + toCents(bank)) };
+/** Total collections of one recorded day. */
+export function dayGrand(record, entries) {
+  const d = dayFigures(record, entries);
+  return { cash: d.cash, bank: d.bank, total: d.total };
 }
 
 /** Per-app totals over [from, to]. */

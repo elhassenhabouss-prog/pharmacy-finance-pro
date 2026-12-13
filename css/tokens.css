@@ -116,6 +116,7 @@
   --chart-2: #9A7B3F;
   --chart-cash: #2E7D4F;
   --chart-bank: #2C6CB0;
+  --chart-exp: #A9661F;
 }
 
 /* ---------- Dark: "Vault" — designed, not inverted ---------- */
@@ -163,6 +164,7 @@
   --chart-2: #E3C68A;
   --chart-cash: #7FCB9C;
   --chart-bank: #7DB4E8;
+  --chart-exp: #E2A866;
 }
 
 /* Hero always uses ivory-on-green text in both themes */

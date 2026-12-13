@@ -10,8 +10,9 @@ import { formatAmount, formatCompact, pctChange } from '../core/money.js';
 // Reports use a full no-break space between digit groups: the narrow one nearly vanishes at print sizes.
 const fmtA = (v) => formatAmount(v).replace(/\u202f/g, '\u00a0');
 import { filterRange, groupBy, summarize, previousWindow, expensesByTitle, sortAsc } from '../core/accounting.js';
+import { periodFigures, bankForDate } from '../core/collections.js';
 import { todayISO } from '../core/dates.js';
-import { bankEligible, grandTotal, duplicateBankIds, bankEntryKind, bankEntryType, staffLedger, partnerLedger, balanceSide } from '../core/ledgers.js';
+import { staffLedger, partnerLedger, balanceSide } from '../core/ledgers.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = { cash: '#2E7D4F', bank: '#2C6CB0', exp: '#B86E22', brand: '#102B25', neg: '#B23B2A', grid: '#ECE9E0', muted: '#6B7571' };
@@ -62,6 +63,7 @@ function deltaHtml(k, cur, prev, { inverse = false } = {}) {
   return `<span class="${Math.abs(p) < 0.05 ? '' : good ? 'rp-up' : 'rp-down'}"><bdi dir="ltr">${sign}${Math.abs(p).toFixed(1)}%</bdi></span> ${esc(k.T('an.prevPeriod'))}`;
 }
 
+// Signature and stamp area: planned for a later phase, not printed in v3.3.
 const signatures = (k, left = k.T('rep.signResp')) => ({ html: `<div class="rp-sign"><div><span>${esc(left)}</span><i></i></div><div class="stamp"><span>${esc(k.T('rep.stamp'))}</span><i></i></div></div>` });
 
 // ---------------- small static charts ----------------
@@ -136,12 +138,52 @@ function distribution(k, g) {
           <div style="border-top:1px solid #E3E0D6;padding-top:6px"><i style="background:${COLORS.brand}"></i><span><b>${esc(k.T('gt.title'))}</b></span><b style="color:${COLORS.brand}">${k.N(g.total)} <small>${k.cur}</small></b><em></em></div>
         </div></div>
       <p class="rp-note">${esc(k.T('gt.formula'))}. ${esc(k.T('gt.notProfit'))}</p>
-      ${g.detail.excluded ? `<p class="rp-note">${esc(k.T('rep.excludedLine', { a: '⁦' + fmtA(g.detail.transfers) + '⁩', b: '⁦' + fmtA(g.detail.cashDeposits) + '⁩', c: '⁦' + fmtA(g.detail.withdrawals) + '⁩', d: '⁦' + fmtA(g.detail.duplicates) + '⁩' }))}</p>` : ''}
+      ${g.review?.length ? `<p class="rp-note">${esc(k.T('rv.reportNote', { n: g.review.length }))}</p>` : ''}
     </div>`,
   };
 }
 
 // ---------------- financial report ----------------
+
+/** Cash box block: current + expenses − previous = cash sales (from the record, never recomputed here). */
+function cashBoxBlock(k, r, title = k.T('home.cashbox')) {
+  return `<div class="rp-sec"><h2 class="rp-h2">${esc(title)}</h2>
+    <div class="rp-eq">
+      <div class="rp-eq__t"><span>${esc(k.T('f.current'))}</span><b>${k.N(r.currentBalance)}</b></div><span class="rp-eq__op">+</span>
+      <div class="rp-eq__t"><span>${esc(k.T('f.expenses'))}</span><b style="color:${COLORS.exp}">${k.N(r.totalExpenses)}</b></div><span class="rp-eq__op">−</span>
+      <div class="rp-eq__t"><span>${esc(k.T('f.previousShort'))}</span><b>${k.N(r.yesterdayBalance)}</b></div><span class="rp-eq__op">=</span>
+      <div class="rp-eq__t rp-eq__t--cash"><span>${esc(k.T('gt.cash'))}</span><b>${k.N(r.cashSalesResult)}</b></div>
+    </div></div>`;
+}
+
+/** The headline: cash + apps = total collections, the total being the loudest figure of the report. */
+function totalStrip(k, cash, bank, total, sub = '') {
+  return `<div class="rp-total">
+    <div class="rp-total__parts">
+      <div class="rp-eq__t rp-eq__t--cash"><span>${esc(k.T('gt.cash'))}</span><b>${k.N(cash)}</b></div><span class="rp-eq__op">+</span>
+      <div class="rp-eq__t rp-eq__t--bank"><span>${esc(k.T('gt.bank'))}</span><b>${k.N(bank)}</b></div><span class="rp-eq__op">=</span>
+    </div>
+    <div class="rp-total__main"><span>${esc(k.T('gt.title'))}</span><b>${k.N(total)} <small>${k.cur}</small></b>${sub ? `<em>${sub}</em>` : ''}</div>
+  </div>`;
+}
+
+/** Per-app table with logos; rows: [{ appId, amount, days? }]. */
+function appsTable(k, rows, total, { days = false } = {}) {
+  const cols = [{ label: k.T('col.app') }];
+  if (days) cols.push({ label: k.T('c.days'), num: true });
+  cols.push({ label: k.T('col.amount'), num: true, cls: 'c-bank' }, { label: k.T('gt.share'), num: true });
+  const pct = (v) => `<span class="n">${total > 0 ? ((v / total) * 100).toFixed(1) : '0.0'}%</span>`;
+  return { table: {
+    title: k.T('rep.bankDetail'), note: k.T('home.banksNote'),
+    cols,
+    rows: rows.map((r) => ({ cells: [appCell(r.appId, k.L), ...(days ? [`<span class="n">${r.days}</span>`] : []), k.N(r.amount), pct(r.amount)] })),
+    total: { cells: [esc(k.T('gt.bankTotal')), ...(days ? [''] : []), k.N(total), '<span class="n">100%</span>'] },
+  } };
+}
+
+function reviewNote(k, n) {
+  return n ? { html: `<p class="rp-note" style="color:${COLORS.exp};margin:-6px 0 12px">${esc(k.T('rv.reportNote', { n }))}</p>` } : null;
+}
 
 /**
  * @param {{type:'daily'|'weekly'|'monthly'|'annual'|'custom', from, to, lang, banks, expenses}} o
@@ -155,125 +197,103 @@ export function financialReport(o) {
     : rangeHtml(k, from, to);
   const doc = baseDoc(k, kicker, periodHtml, '');
   const B = doc.blocks;
-  const dup = duplicateBankIds(state.bankAppEntries);
-  const recs = sortAsc(filterRange(state.dailyRecords, from, to));
-  const g = grandTotal(recs, state.bankAppEntries, from, to, dup);
-  const bank = g.detail;
-  const hasBank = bank.sales || bank.refunds || bank.excluded;
+  const push = (b) => b && B.push(b);
+  const P = periodFigures(state.dailyRecords, state.bankAppEntries, from, to);
+  const recs = P.days.map((d) => d.record);
 
-  if (!recs.length && !hasBank) {
+  if (!recs.length && !P.bank && !P.review.length) {
     B.push({ html: `<p class="rp-empty">${esc(k.T('ledger.empty'))}</p>` });
     return doc;
   }
 
   if (type === 'daily') {
-    const r = recs[0];
-    if (r) {
-      B.push({
-        html: `<div class="rp-sec"><h2 class="rp-h2">${esc(k.T('rep.equation'))}</h2>
-        <div class="rp-eq">
-          <div class="rp-eq__t"><span>${esc(k.T('f.current'))}</span><b>${k.N(r.currentBalance)}</b></div><span class="rp-eq__op">+</span>
-          <div class="rp-eq__t"><span>${esc(k.T('f.expenses'))}</span><b style="color:${COLORS.exp}">${k.N(r.totalExpenses)}</b></div><span class="rp-eq__op">−</span>
-          <div class="rp-eq__t"><span>${esc(k.T('f.previous'))}</span><b>${k.N(r.yesterdayBalance)}</b></div><span class="rp-eq__op">=</span>
-          <div class="rp-eq__t rp-eq__t--cash"><span>${esc(k.T('gt.cash'))}</span><b>${k.N(r.cashSalesResult)}</b></div>
-        </div>
-        <div class="rp-eq">
-          <div class="rp-eq__t rp-eq__t--cash"><span>${esc(k.T('gt.cash'))}</span><b>${k.N(g.cash)}</b></div><span class="rp-eq__op">+</span>
-          <div class="rp-eq__t rp-eq__t--bank"><span>${esc(k.T('gt.bank'))}</span><b>${k.N(g.bank)}</b></div><span class="rp-eq__op">=</span>
-          <div class="rp-eq__t rp-eq__t--total"><span>${esc(k.T('gt.title'))}</span><b>${k.N(g.total)} <small>${k.cur}</small></b></div>
-        </div>
-        <p class="rp-note">${esc(k.T('gt.notProfit'))}</p></div>`,
-      });
-      if (o.expenses && r.expenses?.length) {
-        B.push({ table: {
-          title: k.T('f.expenses'),
-          cols: [{ label: '#' }, { label: k.T('f.title') }, { label: k.T('f.amount'), num: true, cls: 'c-exp' }],
-          rows: r.expenses.map((x, i) => ({ cells: [String(i + 1), esc(x.title || '—'), k.N(x.amount)] })),
-          total: { cells: ['', esc(k.T('rep.total')), k.N(r.totalExpenses)] },
-        } });
-      }
-    } else {
-      B.push({ html: `<div class="rp-sec"><p class="rp-p">${esc(k.T('ledger.empty'))}</p></div>` });
-    }
+    const d = P.days[0];
+    const r = d?.record;
+    B.push({ html: `<div class="rp-sec">${totalStrip(k, P.cash, P.bank, P.total, r ? '' : esc(k.T('rep.noCash')))}<p class="rp-note">${esc(k.T('gt.notProfit'))}</p></div>` });
+    if (r) B.push({ html: cashBoxBlock(k, r) });
     if (o.banks) {
-      const entries = state.bankAppEntries.filter((e) => e.date === from);
-      if (entries.length) {
-        B.push({ table: {
-          title: k.T('rep.bankDetail'), note: k.T('home.banksNote'),
-          cols: [{ label: k.T('banks.title') }, { label: k.T('bk.kind') }, { label: k.T('f.amount'), num: true, cls: 'c-bank' }, { label: k.T('gt.bankShort'), num: true }],
-          rows: entries.map((e) => {
-            const kind = bankEntryKind(e);
-            const isDup = dup.has(e.id);
-            const counted = isDup ? 0 : kind === 'sale' ? e.amount : kind === 'refund' ? -e.amount : 0;
-            return { cells: [appCell(e.appId, k.L), `<span class="rp-tag ${isDup ? 'rp-tag--neg' : kind === 'sale' ? 'rp-tag--bank' : ''}">${esc(isDup ? k.T('bk.dup') : k.T('bk.' + kind))}</span>`, k.N(bankEntryType(e) === 'out' ? -e.amount : e.amount), k.N(counted)] };
-          }),
-          total: { cells: [esc(k.T('rep.total')), '', '', k.N(g.bank)] },
-        } });
-      }
+      const apps = (d ? d.apps : bankForDate(state.bankAppEntries, from).apps).filter((a) => a.entries.length);
+      if (apps.length) B.push(appsTable(k, apps.map((a) => ({ appId: a.appId, amount: a.amount })).sort((a, b) => b.amount - a.amount), P.bank));
+      else B.push({ html: `<div class="rp-sec"><h2 class="rp-h2">${esc(k.T('rep.bankDetail'))}</h2><p class="rp-p">${esc(k.T('col.noneDay'))}</p></div>` });
+      push(reviewNote(k, P.review.length));
+    }
+    if (r && o.expenses && r.expenses?.length) {
+      B.push({ table: {
+        title: k.T('f.expenses'),
+        cols: [{ label: '#' }, { label: k.T('f.title') }, { label: k.T('f.amount'), num: true, cls: 'c-exp' }],
+        rows: r.expenses.map((x, i) => ({ cells: [String(i + 1), esc(x.title || '—'), k.N(x.amount)] })),
+        total: { cells: ['', esc(k.T('rep.total')), k.N(r.totalExpenses)] },
+      } });
     }
     if (r?.notes) B.push({ html: `<div class="rp-sec"><h2 class="rp-h2">${esc(k.T('f.notes'))}</h2><p class="rp-p">${esc(r.notes)}</p></div>` });
-    B.push(signatures(k));
     return doc;
   }
 
-  // ---- period reports
-  const sum = summarize(recs);
+  // ---- period reports (weekly, monthly, annual, custom): same accounting, same order
   const pw = previousWindow(from, to);
-  const prevRecs = filterRange(state.dailyRecords, pw.from, pw.to);
-  const prev = summarize(prevRecs);
-  const pg = grandTotal(prevRecs, state.bankAppEntries, pw.from, pw.to, dup);
-  const showPrev = prev.days > 0 && sum.days > 0;
-  const dGrand = (d) => (showPrev ? deltaHtml(k, d.cur, d.prev, d) : '');
-  const daysWithData = new Set([...recs.map((r) => r.date), ...bank.byDate.keys()]).size || 1;
+  const PP = periodFigures(state.dailyRecords, state.bankAppEntries, pw.from, pw.to);
+  const showPrev = PP.daysRecorded > 0 && P.daysRecorded > 0;
+  const dl = (cur, prev, inverse) => (showPrev ? deltaHtml(k, cur, prev, { inverse }) : '');
+  const first = P.days[0]?.record;
+  const last = P.days[P.days.length - 1]?.record;
 
+  B.push({ html: `<div class="rp-sec">${totalStrip(k, P.cash, P.bank, P.total, dl(P.total, PP.total) || esc(k.T('rep.daysN', { n: P.daysRecorded })))}</div>` });
   B.push({
     html: `<div class="rp-sec"><h2 class="rp-h2">${esc(k.T('rep.summary'))}</h2>
     <div class="rp-kpis">
-      ${kpi(k.T('gt.title'), `${k.N(g.total)}`, 'rp-kpi--total', dGrand({ cur: g.total, prev: pg.total }) || esc(k.cur))}
-      ${kpi(k.T('gt.cash'), k.N(g.cash), 'rp-kpi--cash', dGrand({ cur: g.cash, prev: pg.cash }))}
-      ${kpi(k.T('gt.bank'), k.N(g.bank), 'rp-kpi--bank', dGrand({ cur: g.bank, prev: pg.bank }))}
-      ${kpi(k.T('an.expenses'), k.N(sum.expenses), 'rp-kpi--exp', dGrand({ cur: sum.expenses, prev: prev.expenses, inverse: true }))}
+      ${kpi(k.T('gt.cash'), k.N(P.cash), 'rp-kpi--cash', dl(P.cash, PP.cash))}
+      ${kpi(k.T('gt.bank'), k.N(P.bank), 'rp-kpi--bank', dl(P.bank, PP.bank))}
+      ${kpi(k.T('an.expenses'), k.N(P.expenses), 'rp-kpi--exp', dl(P.expenses, PP.expenses, true))}
+      ${kpi(k.T('rep.days'), `<span class="n">${P.daysRecorded}</span>`, 'rp-kpi--brand', P.incomplete.length ? esc(k.T('ledger.incomplete', { n: P.incomplete.length })) : '')}
     </div>
     <div class="rp-kpis" style="margin-top:8px">
-      ${kpi(k.T('rep.days'), `<span class="n">${sum.days}</span>`, 'rp-kpi--brand')}
-      ${kpi(k.T('an.avg') + ' · ' + k.T('gt.cash'), k.N(sum.avg), '')}
-      ${kpi(k.T('an.best'), sum.best ? k.N(sum.best.cashSalesResult) : '—', '', sum.best ? esc(k.D(sum.best.date, { short: true, year: false })) : '')}
-      ${kpi(k.T('an.worst'), sum.worst ? k.N(sum.worst.cashSalesResult) : '—', sum.worst?.cashSalesResult < 0 ? 'rp-kpi--neg' : '', sum.worst ? esc(k.D(sum.worst.date, { short: true, year: false })) : '')}
+      ${kpi(k.T('ledger.avgTotal'), P.avgTotal !== null ? k.N(Math.round(P.avgTotal)) : '—', '', dl(P.avgTotal, PP.avgTotal))}
+      ${kpi(k.T('an.best'), P.best ? k.N(P.best.total) : '—', '', P.best ? esc(k.D(P.best.date, { short: true, year: false })) : '')}
+      ${kpi(k.T('an.worst'), P.worst ? k.N(P.worst.total) : '—', P.worst?.total < 0 ? 'rp-kpi--neg' : '', P.worst ? esc(k.D(P.worst.date, { short: true, year: false })) : '')}
+      ${kpi(k.T('rep.cashMove'), first && last ? k.N(round2(last.currentBalance - first.yesterdayBalance)) : '—', '', first && last ? `<bdi dir="ltr">${esc(fmtA(first.yesterdayBalance))} → ${esc(fmtA(last.currentBalance))}</bdi>` : '')}
     </div></div>`,
   });
-  B.push(distribution(k, g));
+  B.push(distribution(k, P));
 
   const monthly = type === 'annual' || daysBetweenInclusive(from, to) > 62;
   if (monthly) {
-    const months = groupBy(recs, 'month');
-    const keys = [...new Set([...months.map((m) => m.key), ...[...bank.byDate.keys()].map((d) => d.slice(0, 7))])].sort();
+    const keys = [...new Set([...P.days.map((d) => d.date.slice(0, 7)), ...[...P.bankByDate.keys()].map((d) => d.slice(0, 7))])].sort();
     const mRows = keys.map((key) => {
-      const m = months.find((x) => x.key === key) || { days: 0, sales: 0, expenses: 0, avg: 0 };
-      const b = [...bank.byDate].filter(([d]) => d.slice(0, 7) === key).reduce((a, [, v]) => a + v, 0);
-      return { key, ...m, bank: Math.round(b * 100) / 100 };
+      const F = periodFigures(state.dailyRecords, state.bankAppEntries, key + '-01', key + '-31');
+      return { key, F };
     });
-    if (mRows.length >= 2) B.push(chartBlock(k, k.T('rep.chartMonthly'), mRows.map((m) => ({ label: k.M(m.key, true).split(' ')[0], cash: m.sales, bank: m.bank }))));
+    if (mRows.length >= 2) B.push(chartBlock(k, k.T('rep.chartMonthly'), mRows.map(({ key, F }) => ({ label: k.M(key, true).split(' ')[0], cash: F.cash, bank: F.bank }))));
     B.push({ table: {
       title: k.T('rep.details'),
-      cols: [{ label: k.T('f.month') }, { label: k.T('c.days'), num: true }, { label: k.T('gt.cash'), num: true, cls: 'c-cash' }, { label: k.T('an.expenses'), num: true, cls: 'c-exp' }, { label: k.T('gt.bankShort'), num: true, cls: 'c-bank' }, { label: k.T('gt.title'), num: true, cls: 'c-total' }],
-      rows: mRows.map((m) => ({ cells: [esc(k.M(m.key)), `<span class="n">${m.days}</span>`, k.N(m.sales), k.N(m.expenses), k.N(m.bank), k.N(round2(m.sales + m.bank))] })),
-      total: { cells: [esc(k.T('rep.total')), `<span class="n">${sum.days}</span>`, k.N(g.cash), k.N(sum.expenses), k.N(g.bank), k.N(g.total)] },
+      cols: [{ label: k.T('f.month') }, { label: k.T('c.days'), num: true }, { label: k.T('f.expenses'), num: true, cls: 'c-exp' }, { label: k.T('gt.cash'), num: true, cls: 'c-cash' }, { label: k.T('gt.bankS'), num: true, cls: 'c-bank' }, { label: k.T('gt.title'), num: true, cls: 'c-total' }],
+      rows: mRows.map(({ key, F }) => ({ cells: [esc(k.M(key)), `<span class="n">${F.daysRecorded}</span>`, k.N(F.expenses), k.N(F.cash), k.N(F.bank), k.N(F.total)] })),
+      total: { cells: [esc(k.T('rep.total')), `<span class="n">${P.daysRecorded}</span>`, k.N(P.expenses), k.N(P.cash), k.N(P.bank), k.N(P.total)] },
     } });
   } else {
-    const dates = [...new Set([...recs.map((r) => r.date), ...bank.byDate.keys()])].sort();
-    const byDate = new Map(recs.map((r) => [r.date, r]));
-    if (dates.length >= 2) B.push(chartBlock(k, k.T('rep.chartDaily'), dates.map((d) => ({ label: String(Number(d.slice(8, 10))), cash: byDate.get(d)?.cashSalesResult || 0, bank: bank.byDate.get(d) || 0 }))));
+    const dates = [...new Set([...P.days.map((d) => d.date), ...P.bankByDate.keys()])].sort();
+    const byDate = new Map(P.days.map((d) => [d.date, d]));
+    if (dates.length >= 2) B.push(chartBlock(k, k.T('rep.chartDaily'), dates.map((d) => ({ label: String(Number(d.slice(8, 10))), cash: byDate.get(d)?.cash || 0, bank: P.bankByDate.get(d) || 0 }))));
     B.push({ table: {
       title: k.T('rep.details'),
-      cols: [{ label: k.T('f.date') }, { label: k.T('f.previousShort'), num: true }, { label: k.T('f.current'), num: true }, { label: k.T('f.expenses'), num: true, cls: 'c-exp' }, { label: k.T('gt.cash'), num: true, cls: 'c-cash' }, { label: k.T('gt.bankShort'), num: true, cls: 'c-bank' }, { label: k.T('gt.title'), num: true, cls: 'c-total' }],
-      rows: dates.map((d) => {
-        const r = byDate.get(d);
-        const b = bank.byDate.get(d) || 0;
-        return { cells: [esc(k.D(d, { weekday: true, short: true, year: false })), r ? k.N(r.yesterdayBalance) : '—', r ? k.N(r.currentBalance) : '—', r ? k.N(r.totalExpenses) : '—', r ? k.N(r.cashSalesResult) : '—', k.N(b), k.N(round2((r?.cashSalesResult || 0) + b))] };
+      cols: [{ label: k.T('f.date') }, { label: k.T('f.previousShort'), num: true }, { label: k.T('f.current'), num: true }, { label: k.T('f.expenses'), num: true, cls: 'c-exp' }, { label: k.T('gt.cash'), num: true, cls: 'c-cash' }, { label: k.T('gt.bankS'), num: true, cls: 'c-bank' }, { label: k.T('gt.title'), num: true, cls: 'c-total' }],
+      rows: dates.map((dt) => {
+        const d = byDate.get(dt);
+        const b = P.bankByDate.get(dt);
+        return { cells: [esc(k.D(dt, { weekday: true, short: true, year: false })), d ? k.N(d.previous) : '—', d ? k.N(d.current) : '—', d ? k.N(d.expenses) : '—', d ? k.N(d.cash) : '—', b !== undefined ? k.N(b) : '—', d ? k.N(d.total) : `<span class="rp-tag">${esc(k.T('rep.incomplete'))}</span>`] };
       }),
-      total: { cells: [esc(k.T('rep.total')), '', '', k.N(sum.expenses), k.N(g.cash), k.N(g.bank), k.N(g.total)] },
+      total: { cells: [esc(k.T('rep.total')), '', '', k.N(P.expenses), k.N(P.cash), k.N(P.bank), k.N(P.total)] },
     } });
   }
+
+  if (o.banks && (P.bank || P.byApp.size)) {
+    const days = new Map();
+    for (const dt of P.bankByDate.keys()) for (const a of bankForDate(state.bankAppEntries, dt).apps) days.set(a.appId, (days.get(a.appId) || 0) + 1);
+    const known = state.bankApps.map((a) => a.id);
+    const ids = [...known.filter((id) => P.byApp.has(id)), ...[...P.byApp.keys()].filter((id) => !known.includes(id))];
+    const rows = ids.map((id) => ({ appId: id, amount: P.byApp.get(id).amount, days: days.get(id) || 0 })).sort((a, b) => b.amount - a.amount);
+    B.push(appsTable(k, rows, P.bank, { days: true }));
+  }
+  if (o.banks) push(reviewNote(k, P.review.length));
 
   if (o.expenses) {
     const ex = expensesByTitle(recs);
@@ -281,28 +301,11 @@ export function financialReport(o) {
       B.push({ table: {
         title: k.T('an.topExpenses'),
         cols: [{ label: k.T('f.title') }, { label: k.T('f.amount'), num: true, cls: 'c-exp' }, { label: '%', num: true }],
-        rows: ex.map((x) => ({ cells: [esc(x.title), k.N(x.amount), `<span class="n">${sum.expenses ? ((x.amount / sum.expenses) * 100).toFixed(1) : '0'}</span>`] })),
-        total: { cells: [esc(k.T('rep.total')), k.N(sum.expenses), '<span class="n">100</span>'] },
+        rows: ex.map((x) => ({ cells: [esc(x.title), k.N(x.amount), `<span class="n">${P.expenses ? ((x.amount / P.expenses) * 100).toFixed(1) : '0'}</span>`] })),
+        total: { cells: [esc(k.T('rep.total')), k.N(P.expenses), '<span class="n">100</span>'] },
       } });
     }
   }
-
-  if (o.banks && hasBank) {
-    const apps = state.bankApps;
-    const rows = apps.map((a) => {
-      const own = state.bankAppEntries.filter((e) => e.appId === a.id);
-      const b = bankEligible(own, from, to, dup);
-      return { a, b };
-    }).filter((x) => x.b.sales || x.b.refunds || x.b.excluded);
-    B.push({ table: {
-      title: k.T('rep.bankDetail'), note: k.T('home.banksNote'),
-      cols: [{ label: k.T('banks.title') }, { label: k.T('bk.sale'), num: true }, { label: k.T('bk.refund'), num: true }, { label: k.T('gt.excluded'), num: true }, { label: k.T('gt.bankShort'), num: true, cls: 'c-bank' }, { label: k.T('gt.share'), num: true }],
-      rows: rows.map(({ a, b }) => ({ cells: [appCell(a.id, k.L), k.N(b.sales), k.N(b.refunds), k.N(b.excluded), k.N(b.eligible), `<span class="n">${g.bank > 0 ? ((b.eligible / g.bank) * 100).toFixed(1) : '0'}%</span>`] })),
-      total: { cells: [esc(k.T('rep.total')), k.N(bank.sales), k.N(bank.refunds), k.N(bank.excluded), k.N(bank.eligible), '<span class="n">100%</span>'] },
-    } });
-    if (bank.duplicateCount) B.push({ html: `<p class="rp-note" style="color:${COLORS.neg};margin:-8px 0 14px">${esc(k.T('gt.dupWarn', { n: bank.duplicateCount }))}</p>` });
-  }
-  B.push(signatures(k));
   return doc;
 }
 
@@ -408,7 +411,6 @@ export function staffStatementDoc(emp, from, to, lang) {
     ],
     total: { cells: [esc(k.T('st.closing')), '', '', k.N(L.salary + L.bonus), k.N(L.deduction + L.payment + L.advance + L.settlement), k.N(L.closing)] },
   } });
-  B.push(signatures(k));
   return doc;
 }
 
@@ -447,7 +449,6 @@ export function partnerStatementDoc(partner, from, to, lang) {
     ],
     total: { cells: [esc(k.T('st.closing')), '', '', k.N(L.credit), k.N(L.debit), k.N(L.closing)] },
   } });
-  B.push(signatures(k));
   return doc;
 }
 

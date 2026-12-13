@@ -6,12 +6,12 @@ import { html, render, on, money, download, raw } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openSheet, toast } from '../ui/overlay.js';
 import { formatAmount } from '../core/money.js';
-import { filterRange, groupBy, summarize, auditRecords, previousWindow } from '../core/accounting.js';
+import { filterRange, groupBy, auditRecords, previousWindow, previousRecord } from '../core/accounting.js';
 import { buildBackup } from '../core/backup.js';
 import { isISODate } from '../core/dates.js';
 import { setTopbar, go } from '../app.js';
-import { periodRange, segmented, recordRow, openDayDetail, recordsCSV, emptyState, delta, today, periodFor, grandPanel } from './shared.js';
-import { grandTotal, duplicateBankIds } from '../core/ledgers.js';
+import { periodRange, segmented, recordRow, openDayDetail, recordsCSV, emptyState, delta, today, periodFor } from './shared.js';
+import { periodFigures } from '../core/collections.js';
 
 const ui = { period: 'month', custom: {}, open: new Set(), showIssues: false, chosen: false };
 
@@ -39,15 +39,14 @@ export function mount({ root, query }) {
   const draw = () => {
     const { from, to } = periodRange(ui.period, ui.custom);
     const recs = filterRange(state.dailyRecords, from, to);
-    const sum = summarize(recs);
+    const P = periodFigures(state.dailyRecords, state.bankAppEntries, from, to);
     const months = groupBy(recs, 'month').reverse();
     const prevWin = from && to ? previousWindow(from, to) : null;
-    const prevSum = prevWin ? summarize(filterRange(state.dailyRecords, prevWin.from, prevWin.to)) : null;
+    const PP = prevWin ? periodFigures(state.dailyRecords, state.bankAppEntries, prevWin.from, prevWin.to) : null;
+    const cmp = PP && PP.daysRecorded && P.daysRecorded;
     const issues = auditRecords(recs).filter((i) => i.type === 'chain' && recs.some((r) => r.date === i.prevDate));
     if (!ui.open.size && months[0]) ui.open.add(months[0].key);
-    const dup = duplicateBankIds(state.bankAppEntries);
-    const g = grandTotal(recs, state.bankAppEntries, from, to, dup);
-    const gm = (key) => grandTotal(recs, state.bankAppEntries, key + '-01', key + '-31', dup);
+    const monthFig = (key) => periodFigures(state.dailyRecords, state.bankAppEntries, key + '-01', key + '-31');
 
     render(root, html`<div class="stack">
       <div class="toolbar">
@@ -63,14 +62,16 @@ export function mount({ root, query }) {
         <label class="field"><span class="field__label">${t('period.to')}</span><input class="input" type="date" data-to value="${to || ''}" /></label>
       </div>` : ''}
 
-      <div class="kv kv--4">
-        <div class="kv__cell"><span class="kv__label">${t('an.sales')}</span><span class="kv__value">${money(sum.sales, { cur: false })}</span>${prevSum?.days && sum.days ? delta(sum.sales, prevSum.sales) : ''}</div>
-        <div class="kv__cell"><span class="kv__label">${t('an.expenses')}</span><span class="kv__value">${money(sum.expenses, { cur: false })}</span>${prevSum?.days && sum.days ? delta(sum.expenses, prevSum.expenses, { inverse: true }) : ''}</div>
-        <div class="kv__cell"><span class="kv__label">${t('ledger.avg')}</span><span class="kv__value">${money(sum.avg, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('an.days')}</span><span class="kv__value num">${sum.days}</span></div>
+      <div class="panel panel--pad ltot">
+        <div class="ltot__main"><span>${t('gt.title')}</span><b class="num">${money(P.total)}</b>${cmp ? delta(P.total, PP.total) : ''}</div>
+        <div class="ltot__grid">
+          <div><span><i class="bg-cash"></i>${t('gt.cash')}</span><b class="num t-cash">${formatAmount(P.cash)}</b></div>
+          <div><span><i class="bg-bank"></i>${t('gt.bankS')}</span><b class="num t-bank">${formatAmount(P.bank)}</b></div>
+          <div><span><i class="bg-exp"></i>${t('f.expenses')}</span><b class="num t-exp">${formatAmount(P.expenses)}</b></div>
+          <div><span>${t('ledger.avgTotal')}</span><b class="num">${P.avgTotal !== null ? formatAmount(Math.round(P.avgTotal)) : '—'}</b></div>
+        </div>
+        <div class="ltot__foot"><span>${t('an.days')}: <b class="num">${P.daysRecorded}</b></span>${P.incomplete.length ? html`<span class="warn-t">${icon('alert')}${t('ledger.incomplete', { n: P.incomplete.length })}</span>` : ''}${P.review.length ? html`<a class="warn-t" href="#/banks?review=1">${icon('alert')}${t('rv.badge', { n: P.review.length })}</a>` : ''}</div>
       </div>
-
-      ${sum.days || g.bank ? grandPanel(g, { compact: true }) : ''}
 
       ${issues.length ? html`<div class="notice notice--warn">${icon('alert')}<div class="grow"><b>${t('ledger.issues')}</b> · ${t('set.integrityIssues', { n: issues.length })}
         <button type="button" class="btn btn--quiet btn--sm" data-issues style="margin-inline-start:4px">${ui.showIssues ? t('c.less') : t('c.details')}</button>
@@ -79,21 +80,21 @@ export function mount({ root, query }) {
 
       ${months.length ? html`<div>${months.map((m) => {
         const open = ui.open.has(m.key);
-        const maxSales = Math.max(...m.records.map((r) => r.cashSalesResult), 0);
+        const F = monthFig(m.key);
         return html`<section class="month">
           <button type="button" class="month__head" data-month="${m.key}" aria-expanded="${String(open)}">
-            <span><span class="month__name">${fmtMonth(m.key)}</span><br /><span class="month__meta">${t('ledger.days', { n: m.days })} · ${t('ledger.avg')} ${formatAmount(m.avg)}</span></span>
-            <span class="month__sum"><b>${money(m.sales, { cur: false })}</b><span class="month__meta">${t('f.expenses')} ${formatAmount(m.expenses)}</span></span>
+            <span><span class="month__name">${fmtMonth(m.key)}</span><br /><span class="month__meta">${t('ledger.days', { n: F.daysRecorded })} · ${t('ledger.avg')} ${F.avgTotal !== null ? formatAmount(Math.round(F.avgTotal)) : '—'}</span></span>
+            <span class="month__sum"><b>${money(F.total, { cur: false })}</b><span class="month__meta">${t('gt.title')}</span></span>
             ${icon('chevronDown', 'icon month__toggle')}
           </button>
           ${open ? html`<div class="month__body">
             <div class="month__stats">
-              <span><span>${t('an.best')} · ${fmtDate(m.best.date, { year: false })}</span><b class="num">${formatAmount(m.best.cashSalesResult)}</b></span>
-              <span><span>${t('an.worst')} · ${fmtDate(m.worst.date, { year: false })}</span><b class="num">${formatAmount(m.worst.cashSalesResult)}</b></span>
-              ${(() => { const x = gm(m.key); return html`<span><span>${t('gt.bankShort')}</span><b class="num t-bank">${formatAmount(x.bank)}</b></span>
-              <span><span>${t('gt.title')}</span><b class="num">${formatAmount(x.total)}</b></span>`; })()}
+              <span><span>${t('gt.cash')}</span><b class="num t-cash">${formatAmount(F.cash)}</b></span>
+              <span><span>${t('gt.bankS')}</span><b class="num t-bank">${formatAmount(F.bank)}</b></span>
+              <span><span>${t('f.expenses')}</span><b class="num t-exp">${formatAmount(F.expenses)}</b></span>
+              ${F.best ? html`<span><span>${t('an.best')} · ${fmtDate(F.best.date, { year: false })}</span><b class="num">${formatAmount(F.best.total)}</b></span>` : ''}
             </div>
-            <ul class="list">${m.records.map((r) => recordRow(r, { maxSales }))}</ul>
+            <ul class="list">${m.records.map((r) => recordRow(r, { prev: previousRecord(state.dailyRecords, r.date) }))}</ul>
           </div>` : ''}
         </section>`;
       })}</div>` : emptyState({ title: t('ledger.empty'), action: html`<a class="btn btn--primary" href="#/entry">${icon('plus')}${t('home.record')}</a>` })}

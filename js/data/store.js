@@ -44,6 +44,8 @@ async function persist(ops) {
   await write(ops);
 }
 
+const DATA_VERSION = '3.3';
+
 export async function load() {
   try {
     await openDB();
@@ -75,6 +77,17 @@ export async function load() {
       ...state.bankApps.map((a) => ({ store: STORES.bankApps, put: a })),
       { store: STORES.kv, put: { key: 'meta', value: state.meta } },
     ]);
+  }
+  // v3.3 reads the same stored data in a new way (payment-app collections). Nothing is converted or
+  // removed; a safety snapshot of the data as it was is kept once, before the first use of 3.3.
+  if (state.persistent && state.meta.dataVersion !== DATA_VERSION) {
+    try {
+      if (state.dailyRecords.length || state.bankAppEntries.length) await takeSnapshot('before-upgrade');
+      state.meta = { ...state.meta, dataVersion: DATA_VERSION };
+      await persist([{ store: STORES.kv, put: { key: 'meta', value: state.meta } }]);
+    } catch (e) {
+      console.warn('Upgrade snapshot failed', e);
+    }
   }
   state.ready = true;
   emit('load');

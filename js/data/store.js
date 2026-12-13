@@ -44,7 +44,7 @@ async function persist(ops) {
   await write(ops);
 }
 
-const DATA_VERSION = '3.3';
+const DATA_VERSION = '3.4';
 
 export async function load() {
   try {
@@ -289,14 +289,19 @@ export async function importData(data, mode = 'replace') {
       next[k] = [...map.values()];
     }
   }
-  // Backups made before logos existed carry no `logo` key: keep the logo this device has for that app id.
-  next.bankApps = next.bankApps.map((a) => {
-    if (a && !('logo' in a)) {
-      const mine = state.bankApps.find((x) => x.id === a.id);
-      if (mine?.logo) return { ...a, logo: mine.logo };
-    }
-    return a;
-  });
+  // Backups made before logos/photos existed carry no such key: keep the image this device has for that id.
+  const keepImage = (col, key) => {
+    next[col] = next[col].map((a) => {
+      if (a && !(key in a)) {
+        const mine = state[col].find((x) => x.id === a.id);
+        if (mine?.[key]) return { ...a, [key]: mine[key] };
+      }
+      return a;
+    });
+  };
+  keepImage('bankApps', 'logo');
+  keepImage('employees', 'photo');
+  keepImage('partners', 'photo');
   const settings = mode === 'replace' ? { ...state.settings, ...data.settings } : { ...data.settings, ...state.settings };
   // keep the user's interface preferences from this device
   for (const k of ['lang', 'theme']) if (state.settings[k]) settings[k] = state.settings[k];

@@ -113,7 +113,7 @@ function renderShell() {
 function updateFoot() {
   const foot = document.getElementById('side-foot');
   if (!foot) return;
-  foot.textContent = navigator.onLine ? `v3.3 · ${t('set.installed')}` : t('c.offline');
+  foot.textContent = navigator.onLine ? `v3.4 · ${t('set.installed')}` : t('c.offline');
 }
 
 function onScroll() {
@@ -244,9 +244,14 @@ function renderBanner() {
 function registerSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   // Offer a downloaded update. Only the app files change: data in IndexedDB is never touched.
+  // one offer at a time: the same waiting worker can be reported both at launch and by an update check
+  let offered = null;
+  let note = null;
   const offer = (w) => {
-    if (!w || !navigator.serviceWorker.controller) return;
-    toast(t('c.updateReady'), { action: { label: t('c.reload'), fn: () => { w.postMessage('skipWaiting'); } }, timeout: 30000 });
+    if (!w || !navigator.serviceWorker.controller || w === offered) return;
+    offered = w;
+    note?.close();
+    note = toast(t('c.updateReady'), { action: { label: t('c.reload'), fn: () => { w.postMessage('skipWaiting'); } }, timeout: 30000 });
   };
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     // an update downloaded earlier but not applied yet (the message was missed): offer it again

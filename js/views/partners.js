@@ -1,58 +1,74 @@
-// Partners ledger: contributions, profit shares, withdrawals, adjustments, statements.
+// Partners (v3.4): withdrawals only. Month summary, partner cards, partner detail with
+// "record withdrawal", PDF statement and the history of withdrawals.
 
 import { state, savePartner, deletePartner, savePartnerTx, deletePartnerTx } from '../data/store.js';
-import { t, fmtDate } from '../i18n.js';
-import { html, render, on, money, raw, initials, download } from '../ui/dom.js';
+import { t, fmtDate, fmtMonth } from '../i18n.js';
+import { html, render, on } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openSheet, confirmDialog, toast } from '../ui/overlay.js';
-import { formatAmount, parseAmount, sum } from '../core/money.js';
-import { partnerStatement, partnerLedger, balanceSide, PARTNER_TX_TYPES } from '../core/ledgers.js';
-import { openStatementSheet, statementRange, STATEMENT_PERIODS } from '../report/viewer.js';
-import { partnerStatementDoc, fileName } from '../report/docs.js';
-import { isISODate } from '../core/dates.js';
+import { formatAmount, parseAmount } from '../core/money.js';
+import { partnerWithdrawals, partnersTotals, partnerReview, archivedOf, findDuplicate, PARTNER_TYPE } from '../core/people.js';
+import { openStatementSheet } from '../report/viewer.js';
+import { partnerStatementDoc, partnersTeamDoc, fileName } from '../report/docs.js';
+import { monthKey, isISODate, endOfMonth } from '../core/dates.js';
 import { setTopbar } from '../app.js';
-import { emptyState, today, segmented, periodRange, toCSV } from './shared.js';
+import { emptyState, today } from './shared.js';
+import { avatar, photoPicker, monthSwitch, stepMonth, periodControls, periodDates, reviewBlock, matches } from './people-ui.js';
 
-const ui = { q: '', q2: '', period: 'all', custom: {}, type: 'all' };
+const thisMonth = () => monthKey(today());
+const ui = { month: null, q: '', d: { id: null, period: 'thisMonth', custom: {}, q: '' } };
+const monthRange = (m) => ({ from: m + '-01', to: endOfMonth(m + '-01') });
+const typeLabel = (tx) => t(tx.type === PARTNER_TYPE ? 'pp.withdrawal' : 'partners.type.' + tx.type);
 
 export function mount(ctx) {
   return ctx.params[0] ? mountDetail(ctx) : mountList(ctx);
 }
 
+// ---------------- list ----------------
+
 function mountList({ root }) {
+  if (!ui.month) ui.month = thisMonth();
   setTopbar({ title: t('partners.title'), back: '#/more', actions: html`<button type="button" class="icon-btn" data-add aria-label="${t('partners.add')}">${icon('plus')}</button>` });
-  const draw = () => {
-    const rows = state.partners
-      .filter((p) => !ui.q || p.name.toLowerCase().includes(ui.q.toLowerCase()))
-      .map((p) => ({ p, st: partnerStatement(p, state.partnerTransactions) }))
-      .sort((a, b) => a.p.name.localeCompare(b.p.name));
-    const total = sum(state.partners.map((p) => partnerStatement(p, state.partnerTransactions).balance));
-    render(root, html`<div class="stack">
-      <div class="kv kv--2">
-        <div class="kv__cell"><span class="kv__label">${t('partners.total')}</span><span class="kv__value">${money(total, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('nav.partners')}</span><span class="kv__value num">${state.partners.length}</span></div>
-      </div>
+  const draw = (keepFocus) => {
+    const { from, to } = monthRange(ui.month);
+    const all = partnersTotals(state.partners, state.partnerTransactions, from, to);
+    const q = ui.q.trim().toLowerCase();
+    const rows = all.rows.filter((r) => !q || r.partner.name.toLowerCase().includes(q)).sort((a, b) => b.total - a.total || a.partner.name.localeCompare(b.partner.name));
+    render(root, html`<div class="stack-md">
+      <section class="hero pp-hero" aria-label="${t('pp.monthSummary')}">
+        <div class="hero__top"><span class="hero__label">${t('pp.partnersN', { n: state.partners.length })}</span>${monthSwitch(ui.month, { light: true })}</div>
+        <div class="pp-hero__grid pp-hero__grid--2">
+          <div class="pp-hero__main"><span>${t('pp.monthWithdrawals')}</span><b class="num">${formatAmount(all.total)}</b></div>
+          <div><span>${t('pp.opsN')}</span><b class="num">${all.count}</b></div>
+        </div>
+        ${state.partners.length ? html`<div class="pp-hero__foot"><span></span><button type="button" class="link-btn pp-hero__link" data-team-pdf>${icon('report')}${t('pp.partnersPdf')}</button></div>` : ''}
+      </section>
       ${state.partners.length ? html`
-        <label class="field"><span class="sr-only">${t('c.search')}</span><input class="input" type="search" data-q value="${ui.q}" placeholder="${t('c.search')}" /></label>
-        <div class="panel panel--flush"><ul class="list">${rows.length ? rows.map(({ p, st }) => html`<li><a class="item item--wrap" href="#/partners/${encodeURIComponent(p.id)}">
-          <span class="item__lead">${initials(p.name)}</span>
-          <span class="item__main"><span class="item__title">${p.name}</span><span class="item__sub">${st.rows.length ? `${st.rows.length} · ${fmtDate(st.rows[0].date, { year: false })}` : t('partners.noTx')}${p.share !== null && p.share !== undefined ? ` · ${p.share}%` : ''}</span></span>
-          <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(st.balance, { cur: false, cls: st.balance < 0 ? 'neg' : '' })}</span><span class="item__sub">${st.balance > 0 ? t('st.balanceFor') : st.balance < 0 ? t('st.balanceAgainst') : ''}</span></span>
-          ${icon('chevron', 'chev')}</a></li>`) : html`<li><p class="muted" style="padding:16px">${t('c.noResults')}</p></li>`}</ul></div>`
+        <div class="pp-tools">
+          <label class="search"><span class="search__ico">${icon('search')}</span><input class="input" type="search" data-q value="${ui.q}" placeholder="${t('partners.search')}" aria-label="${t('partners.search')}" /></label>
+          <button type="button" class="btn btn--primary" data-add>${icon('plus')}<span class="pp-tools__lbl">${t('partners.add')}</span></button>
+        </div>
+        ${rows.length ? html`<div class="panel panel--flush"><ul class="list">${rows.map((r) => html`<li><a class="item pitem" href="#/partners/${encodeURIComponent(r.partner.id)}">
+          ${avatar(r.partner)}
+          <span class="item__main"><span class="item__title">${r.partner.name}</span><span class="item__sub">${t('pp.withdrawalsN', { n: r.count })}</span></span>
+          <span class="item__end"><span class="item__amount num ${r.total ? 't-adv' : 'muted'}">${formatAmount(r.total)}</span><span class="item__sub">${fmtMonth(ui.month, undefined, true)}</span></span>
+          ${icon('chevron', 'chev')}</a></li>`)}</ul></div>` : html`<p class="muted" style="font-size:var(--fs-13)">${t('c.noResults')}</p>`}`
       : emptyState({ icon: 'partners', title: t('partners.empty'), action: html`<button type="button" class="btn btn--primary" data-add>${icon('plus')}${t('partners.add')}</button>` })}
     </div>`);
+    if (keepFocus) { const n = root.querySelector('[data-q]'); n?.focus(); n?.setSelectionRange(n.value.length, n.value.length); }
   };
   draw();
   const offs = [
-    on(root, 'input', '[data-q]', (e, el) => {
-      ui.q = el.value;
-      const pos = el.selectionStart;
-      draw();
-      const n = root.querySelector('[data-q]');
-      n.focus();
-      n.setSelectionRange(pos, pos);
-    }),
+    on(root, 'input', '[data-q]', (e, el) => { ui.q = el.value; draw(true); }),
     on(root, 'click', '[data-add]', () => openPartnerForm()),
+    on(root, 'click', '[data-month-step]', (e, el) => { ui.month = stepMonth(ui.month, el.dataset.monthStep); draw(); }),
+    on(root, 'click', '[data-team-pdf]', () => openStatementSheet({
+      title: t('pp.partnersPdf'),
+      period: ui.month === thisMonth() ? 'thisMonth' : 'custom',
+      custom: monthRange(ui.month),
+      build: (from, to, lang) => partnersTeamDoc(from, to, lang),
+      name: (from, to, lang) => fileName('partners', from || 'all', to || '', lang),
+    })),
   ];
   const ab = document.querySelector('.topbar [data-add]');
   const oa = () => openPartnerForm();
@@ -60,120 +76,86 @@ function mountList({ root }) {
   return () => { offs.forEach((f) => f()); ab?.removeEventListener('click', oa); };
 }
 
+// ---------------- detail ----------------
+
 function mountDetail({ root, params }) {
-  const partner = state.partners.find((p) => p.id === params[0]);
-  if (!partner) {
+  const id = params[0];
+  if (!state.partners.find((p) => p.id === id)) {
     setTopbar({ title: t('partners.title'), back: '#/partners' });
     render(root, emptyState({ icon: 'partners', title: t('c.notFound') }));
     return;
   }
-  setTopbar({
-    title: partner.name, sub: t('partners.title'), back: '#/partners',
-    actions: html`<button type="button" class="icon-btn" data-csv aria-label="CSV">${icon('download')}</button><button type="button" class="icon-btn" data-edit-p aria-label="${t('partners.edit')}">${icon('edit')}</button>`,
-  });
-  const compute = () => {
-    const { from, to } = statementRange(ui.period, ui.custom);
-    return partnerLedger(partner, state.partnerTransactions, from, to);
-  };
-  const draw = () => {
-    const L = compute();
-    const side = balanceSide(L.balance);
-    const q = ui.q2.trim().toLowerCase();
-    const rows = [...L.rows].reverse().filter((r) => {
-      if (ui.type !== 'all' && r.type !== ui.type) return false;
-      if (!q) return true;
-      return [t('partners.type.' + r.type), r.note || '', formatAmount(r.amount), String(r.amount), fmtDate(r.date)].join(' ').toLowerCase().includes(q);
-    });
-    render(root, html`<div class="stack">
-      <div class="panel panel--pad acct-head">
-        <div class="acct-head__top">
-          <div class="stack-sm" style="gap:4px;min-width:0">
-            <span class="acct-head__name">${partner.name}</span>
-            <span class="acct-head__meta">${partner.share !== null && partner.share !== undefined ? html`<span>${t('f.share')}: <b class="num">${partner.share}%</b></span>` : ''}
-              <span>${t('st.openingField')}: <b class="num">${formatAmount(partner.openingBalance || 0)}</b></span>${partner.note ? html`<span>${partner.note}</span>` : ''}</span>
-          </div>
-          <span class="item__lead" aria-hidden="true">${initials(partner.name)}</span>
+  const d = ui.d;
+  if (d.id !== id) Object.assign(d, { id, period: 'thisMonth', custom: {}, q: '' });
+  setTopbar({ title: t('pp.pAccount'), back: '#/partners', actions: html`<button type="button" class="icon-btn" data-edit-p aria-label="${t('partners.edit')}">${icon('edit')}</button>` });
+  const partner = () => state.partners.find((p) => p.id === id);
+
+  const draw = (keepFocus) => {
+    const p = partner();
+    if (!p) { location.hash = '#/partners'; return; }
+    const { from, to } = periodDates(d.period, d.custom);
+    const W = partnerWithdrawals(p, state.partnerTransactions, from, to);
+    const list = W.list.filter((x) => matches(d.q, [x.note || '', formatAmount(x.amount), String(x.amount), fmtDate(x.date)]));
+    const review = partnerReview(p, state.partnerTransactions);
+    const archived = archivedOf(state.partnerTransactions, 'partnerId', p.id);
+    const shownTotal = list.reduce((s, x) => s + Math.round(x.amount * 100), 0) / 100;
+    render(root, html`<div class="stack-md">
+      <section class="hero pp-hero pp-hero--person">
+        <div class="pp-person">${avatar(p, { size: 'lg' })}
+          <div class="pp-person__who"><b>${p.name}</b><span>${t('st.' + d.period)}${from && to && d.period === 'custom' ? ` · ${fmtDate(from, { year: false })} — ${fmtDate(to, { year: false })}` : ''}</span></div></div>
+        <div class="pp-hero__grid pp-hero__grid--2">
+          <div class="pp-hero__main"><span>${t('pp.totalWithdrawals')}</span><b class="num">${formatAmount(W.total)}</b></div>
+          <div><span>${t('pp.opsN')}</span><b class="num">${W.count}</b></div>
         </div>
-        <div class="stack-sm" style="gap:4px">
-          <span class="muted" style="font-size:var(--fs-13)">${t('st.current')}</span>
-          <span class="acct-head__balance ${L.balance < 0 ? 'neg' : ''}">${money(Math.abs(L.balance))}</span>
-          <span class="acct-side ${side === 'against' ? 'acct-side--against' : side === 'zero' ? 'acct-side--zero' : ''}">${t(side === 'for' ? 'st.pFor' : side === 'against' ? 'st.pAgainst' : 'st.pZero')}</span>
+        <div class="pp-actions pp-actions--2">
+          <button type="button" class="btn btn--accent" data-wd>${icon('plus')}${t('pp.addWithdrawal')}</button>
+          <button type="button" class="btn btn--ghost-hero" data-pdf>${icon('report')}${t('pp.wdPdf')}</button>
         </div>
-      </div>
-
-      <div class="stack-sm stmt">
-        <div class="seg seg--wrap" role="group" aria-label="${t('st.period')}">${STATEMENT_PERIODS.map((k) => html`<button type="button" data-sp="${k}" aria-pressed="${String(k === ui.period)}">${t('st.' + k)}</button>`)}</div>
-        ${ui.period === 'custom' ? html`<div class="form-grid form-grid--2">
-          <label class="field"><span class="field__label">${t('period.from')}</span><input class="input" type="date" dir="ltr" data-ck="from" value="${statementRange('custom', ui.custom).from}" /></label>
-          <label class="field"><span class="field__label">${t('period.to')}</span><input class="input" type="date" dir="ltr" data-ck="to" value="${statementRange('custom', ui.custom).to}" /></label></div>` : ''}
-      </div>
-
-      <div class="kv kv--wrap">
-        <div class="kv__cell"><span class="kv__label">${t('st.opening')}</span><span class="kv__value">${money(L.opening, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('st.deposits')}</span><span class="kv__value pos">${money(L.contribution, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('st.profits')}</span><span class="kv__value">${money(L.profit, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('st.withdrawals')}</span><span class="kv__value neg">${money(L.withdrawal, { cur: false })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('st.adjustments')}</span><span class="kv__value">${money(L.adjust, { cur: false, sign: true })}</span></div>
-        <div class="kv__cell"><span class="kv__label">${t('st.closing')}</span><span class="kv__value ${L.closing < 0 ? 'neg' : ''}">${money(L.closing, { cur: false })}</span></div>
-      </div>
-
-      <div class="row wrap" style="gap:var(--s-2)">
-        <button type="button" class="btn btn--primary btn--lg grow" data-add-tx>${icon('plus')}${t('partners.addTx')}</button>
-        <button type="button" class="btn btn--ghost btn--lg grow" data-statement>${icon('report')}${t('st.btn')}</button>
-      </div>
-
+      </section>
+      ${reviewBlock(review, { typeLabel, archived })}
       <section class="section">
-        <div class="section__head"><h2 class="section__title">${t('st.tx')}</h2><span class="section__note num">${rows.length}</span></div>
-        <label class="field"><span class="sr-only">${t('st.search')}</span><input class="input" type="search" data-q2 value="${ui.q2}" placeholder="${t('st.search')}" /></label>
-        <div class="seg seg--wrap" role="group">${[['all', t('staff.allTypes')], ...PARTNER_TX_TYPES.map((k) => [k, t('partners.type.' + k)])].map(([k, l]) => html`<button type="button" data-type="${k}" aria-pressed="${String(k === ui.type)}">${l}</button>`)}</div>
-        ${rows.length ? html`<div class="panel panel--flush"><ul class="list">${rows.map((r) => html`<li><button type="button" class="item stmt-row" data-tx="${r.id}">
-          <span class="item__main"><span class="item__title"><span class="tag ${r.signed >= 0 ? 'tag--pos' : 'tag--neg'}">${t('partners.type.' + r.type)}</span>${fmtDate(r.date, { weekday: true })}</span>${r.note ? html`<span class="item__sub">${r.note}</span>` : ''}</span>
-          <span class="item__end"><span class="item__amount" style="font-size:var(--fs-14)">${money(r.signed, { cur: false, sign: true, tone: true })}</span><span class="item__sub num">${formatAmount(r.balance)}</span></span>
-        </button></li>`)}</ul></div>` : html`<div class="panel">${emptyState({ icon: 'partners', title: t('st.noTx') })}</div>`}
+        <div class="section__head"><h2 class="section__title">${t('pp.wdHistory')}</h2><span class="section__note">${t('pp.countN', { n: list.length })}</span></div>
+        ${periodControls(d.period, d.custom)}
+        <label class="search"><span class="search__ico">${icon('search')}</span><input class="input" type="search" data-q value="${d.q}" placeholder="${t('st.search')}" aria-label="${t('st.search')}" /></label>
+        ${list.length ? html`<div class="panel panel--flush"><ul class="list">${list.map((x) => html`<li><button type="button" class="item item--tight" data-tx="${x.id}">
+            <span class="item__main"><span class="item__title">${fmtDate(x.date, { weekday: true })}</span>${x.note ? html`<span class="item__sub">${x.note}</span>` : ''}</span>
+            <span class="item__end"><span class="item__amount amt-sm num t-adv">${formatAmount(x.amount)}</span></span></button></li>`)}
+          ${d.q ? html`<li><div class="item item--tight item--total"><span class="item__main"><span class="item__title">${t('rep.total')}</span></span><span class="item__end"><b class="num">${formatAmount(shownTotal)}</b></span></div></li>` : ''}</ul></div>`
+          : html`<p class="muted" style="font-size:var(--fs-13)">${t('pp.noWithdrawals')}</p>`}
       </section>
     </div>`);
+    if (keepFocus) { const n = root.querySelector('[data-q]'); n?.focus(); n?.setSelectionRange(n.value.length, n.value.length); }
   };
   draw();
-  const refocus = () => {
-    const n = root.querySelector('[data-q2]');
-    if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
-  };
   const offs = [
-    on(root, 'click', '[data-sp]', (e, el) => { ui.period = el.dataset.sp; draw(); }),
-    on(root, 'change', '[data-ck]', (e, el) => { if (isISODate(el.value)) { ui.custom[el.dataset.ck] = el.value; draw(); } }),
-    on(root, 'click', '[data-type]', (e, el) => { ui.type = el.dataset.type; draw(); }),
-    on(root, 'input', '[data-q2]', (e, el) => { ui.q2 = el.value; draw(); refocus(); }),
-    on(root, 'click', '[data-add-tx]', () => openTxForm(partner)),
-    on(root, 'click', '[data-tx]', (e, el) => openTxForm(partner, state.partnerTransactions.find((x) => x.id === el.dataset.tx))),
-    on(root, 'click', '[data-statement]', () => openStatementSheet({
-      title: `${t('st.btn')} · ${partner.name}`,
-      period: ui.period,
-      build: (from, to, lang) => partnerStatementDoc(partner, from, to, lang),
-      name: (from, to, lang) => fileName('statement', partner.name, from || 'all', to || '', lang),
+    on(root, 'click', '[data-wd]', () => openWithdrawalForm(partner())),
+    on(root, 'click', '[data-tx]', (e, el) => { const x = state.partnerTransactions.find((y) => y.id === el.dataset.tx); if (x) openWithdrawalForm(partner(), x); }),
+    on(root, 'click', '[data-review]', (e, el) => { const x = state.partnerTransactions.find((y) => y.id === el.dataset.review); if (x) openReview(x); }),
+    on(root, 'click', '[data-period-key]', (e, el) => { d.period = el.dataset.periodKey; draw(); }),
+    on(root, 'change', '[data-period-from],[data-period-to]', (e, el) => { if (isISODate(el.value)) { d.custom[el.hasAttribute('data-period-from') ? 'from' : 'to'] = el.value; draw(); } }),
+    on(root, 'input', '[data-q]', (e, el) => { d.q = el.value; draw(true); }),
+    on(root, 'click', '[data-pdf]', () => openStatementSheet({
+      title: `${t('pp.wdStatement')} · ${partner().name}`,
+      period: d.period,
+      custom: d.period === 'custom' ? periodDates('custom', d.custom) : null,
+      build: (from, to, lang) => partnerStatementDoc(partner(), from, to, lang),
+      name: (from, to, lang) => fileName('withdrawals', partner().name, from || 'all', to || '', lang),
     })),
   ];
   const eb = document.querySelector('[data-edit-p]');
-  const oe = () => openPartnerForm(partner);
+  const oe = () => openPartnerForm(partner());
   eb?.addEventListener('click', oe);
-  const cb = document.querySelector('[data-csv]');
-  const oc = () => {
-    const st = partnerStatement(partner, state.partnerTransactions);
-    const rows = [...st.rows].reverse().map((r) => [r.date, t('partners.type.' + r.type), r.signed, r.balance, r.note || '']);
-    download(`partner-${partner.name}-${today()}.csv`, toCSV([[t('f.date'), t('f.type'), t('f.amount'), t('partners.balance'), t('f.note')], ...rows]), 'text/csv;charset=utf-8');
-  };
-  cb?.addEventListener('click', oc);
-  return () => { offs.forEach((f) => f()); eb?.removeEventListener('click', oe); cb?.removeEventListener('click', oc); };
+  return () => { offs.forEach((f) => f()); eb?.removeEventListener('click', oe); };
 }
+
+// ---------------- forms ----------------
 
 function openPartnerForm(p = null) {
   const sheet = openSheet({
     title: p ? t('partners.edit') : t('partners.add'),
     body: html`<form class="stack-sm" novalidate>
+      <div class="field"><span class="field__label">${t('ph.title')}</span><div class="logo-pick" data-photo-box></div></div>
       <label class="field"><span class="field__label">${t('f.name')}</span><input class="input" name="name" value="${p?.name || ''}" maxlength="60" required /></label>
-      <label class="field"><span class="field__label">${t('f.share')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="share" inputmode="decimal" dir="ltr" value="${p?.share ?? ''}" maxlength="6" /></label>
-      <div class="field"><span class="field__label">${t('st.openingField')} <span class="field__hint">${t('c.optional')}</span></span>
-        <div class="money money--sm"><input class="input" name="opening" inputmode="decimal" value="${p?.openingBalance ? formatAmount(p.openingBalance) : ''}" placeholder="0" /><span class="money__cur">${globalThis.__currency}</span></div>
-        <span class="field__hint">${t('st.openingHint')}</span></div>
       <label class="field"><span class="field__label">${t('f.note')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="note" value="${p?.note || ''}" maxlength="120" /></label>
       <span class="field__error" hidden></span>
     </form>`,
@@ -181,29 +163,25 @@ function openPartnerForm(p = null) {
   });
   const f = sheet.el.querySelector('form');
   const err = sheet.el.querySelector('.field__error');
+  const pick = photoPicker(sheet.el.querySelector('[data-photo-box]'), p?.photo, () => ({ id: p?.id || 'new', name: f.name.value || '?' }));
+  f.name.addEventListener('input', () => pick.redraw());
   sheet.el.querySelector('[data-save]').addEventListener('click', async () => {
     const name = f.name.value.trim();
     if (!name) { err.hidden = false; err.textContent = t('err.required'); f.name.focus(); return; }
-    let share = null;
-    if (f.share.value.trim()) {
-      const s = parseAmount(f.share.value);
-      if (!s.ok || s.value > 100) { err.hidden = false; err.textContent = t('err.number'); return; }
-      share = s.value;
-    }
-    let openingBalance = 0;
-    if (f.opening.value.trim()) {
-      const o = parseAmount(f.opening.value, { allowNegative: true });
-      if (!o.ok) { err.hidden = false; err.textContent = t(o.error); f.opening.focus(); return; }
-      openingBalance = o.value;
-    }
-    const saved = await savePartner({ ...(p || {}), name, share, openingBalance, note: f.note.value.trim() });
+    // older fields (share, opening balance) are kept as stored, never shown or changed here
+    const saved = await savePartner({ ...(p || {}), name, note: f.note.value.trim(), photo: pick.get() });
     sheet.close();
     toast(t('set.saved'));
     if (!p) location.hash = '#/partners/' + encodeURIComponent(saved.id);
   });
   sheet.el.querySelector('[data-del]')?.addEventListener('click', async () => {
     const n = state.partnerTransactions.filter((x) => x.partnerId === p.id).length;
-    const ok = await confirmDialog({ title: t('partners.deleteTitle', { name: p.name }), body: t('partners.deleteBody', { n }), confirm: t('c.delete'), danger: true });
+    if (n) {
+      // a partner's withdrawals are financial records: they are never removed together with the partner
+      await confirmDialog({ title: t('pp.cantDelete'), body: t('pp.cantDeleteP', { n }), confirm: t('c.close') });
+      return;
+    }
+    const ok = await confirmDialog({ title: t('partners.deleteTitle', { name: p.name }), body: t('pp.deleteEmpty'), confirm: t('c.delete'), danger: true });
     if (!ok) return;
     await deletePartner(p.id);
     sheet.close();
@@ -211,40 +189,81 @@ function openPartnerForm(p = null) {
   });
 }
 
-function openTxForm(partner, tx = null) {
+function openWithdrawalForm(p, tx = null) {
   const sheet = openSheet({
-    title: tx ? t('c.edit') : t('partners.addTx'),
+    title: tx ? t('pp.editWithdrawal') : t('pp.addWithdrawal'),
     body: html`<form class="stack-sm" novalidate>
-      <label class="field"><span class="field__label">${t('f.type')}</span>
-        <select class="select" name="type">${PARTNER_TX_TYPES.map((k) => html`<option value="${k}" ${(tx?.type || 'contribution') === k ? raw('selected') : ''}>${t('partners.type.' + k)}</option>`)}</select></label>
-      <div class="field"><span class="field__label">${t('f.amount')}</span>
-        <div class="money"><input class="input" name="amount" inputmode="decimal" value="${tx ? formatAmount(tx.amount) : ''}" placeholder="0" /><span class="money__cur">${globalThis.__currency}</span></div>
-        <span class="field__hint" data-hint></span></div>
+      <div class="row">${avatar(p, { size: 'sm' })}<b>${p.name}</b></div>
+      <div class="field"><span class="field__label">${t('pp.wdAmount')}</span>
+        <div class="money"><input class="input" name="amount" inputmode="decimal" value="${tx ? formatAmount(tx.amount) : ''}" placeholder="0" /><span class="money__cur">${globalThis.__currency}</span></div></div>
       <label class="field"><span class="field__label">${t('f.date')}</span><input class="input" type="date" name="date" value="${tx?.date || today()}" max="${today()}" /></label>
       <label class="field"><span class="field__label">${t('f.note')} <span class="field__hint">${t('c.optional')}</span></span><input class="input" name="note" value="${tx?.note || ''}" maxlength="120" /></label>
       <span class="field__error" hidden></span>
     </form>`,
     foot: html`${tx ? html`<button type="button" class="btn btn--danger-ghost" data-del aria-label="${t('c.delete')}">${icon('trash')}</button>` : ''}<button type="button" class="btn btn--ghost" data-close>${t('c.cancel')}</button><button type="button" class="btn btn--primary" data-save>${t('c.save')}</button>`,
   });
+  setTimeout(() => sheet.el.querySelector('[name=amount]')?.focus(), 60);
   const f = sheet.el.querySelector('form');
   const err = sheet.el.querySelector('.field__error');
-  const hint = sheet.el.querySelector('[data-hint]');
-  const upd = () => { hint.textContent = f.type.value === 'adjust' ? t('partners.adjustHint') : ''; };
-  upd();
-  f.type.addEventListener('change', upd);
   sheet.el.querySelector('[data-save]').addEventListener('click', async () => {
-    const adjust = f.type.value === 'adjust';
-    const p = parseAmount(f.amount.value, { allowNegative: adjust });
-    if (!p.ok || p.value === 0) { err.hidden = false; err.textContent = t(p.ok ? 'err.zeroExpense' : p.error); f.amount.focus(); return; }
+    const a = parseAmount(f.amount.value);
+    if (!a.ok || a.value === 0) { err.hidden = false; err.textContent = t(a.ok ? 'pp.zero' : a.error); f.amount.focus(); return; }
     if (!isISODate(f.date.value) || f.date.value > today()) { err.hidden = false; err.textContent = t('err.date'); return; }
-    await savePartnerTx({ ...(tx || {}), partnerId: partner.id, type: f.type.value, amount: adjust ? p.value : Math.abs(p.value), date: f.date.value, note: f.note.value.trim() });
+    const next = { ...(tx || {}), partnerId: p.id, type: PARTNER_TYPE, amount: a.value, date: f.date.value, note: f.note.value.trim() };
+    const dup = findDuplicate(state.partnerTransactions, next);
+    if (dup) {
+      const ok = await confirmDialog({ title: t('pp.dupTitle'), body: t('pp.dupBody', { amount: formatAmount(dup.amount), date: fmtDate(dup.date) }), confirm: t('pp.dupSave') });
+      if (!ok) return;
+      next.notDuplicate = true;
+    }
+    await savePartnerTx(next);
     sheet.close();
     toast(t('set.saved'));
   });
   sheet.el.querySelector('[data-del]')?.addEventListener('click', async () => {
-    const ok = await confirmDialog({ title: t('c.delete') + ' — ' + t('partners.type.' + tx.type), body: `${fmtDate(tx.date)} · ${formatAmount(tx.amount)}`, confirm: t('c.delete'), danger: true });
+    const ok = await confirmDialog({ title: t('c.delete') + ' — ' + t('pp.withdrawal'), body: `${fmtDate(tx.date)} · ${formatAmount(tx.amount)}`, confirm: t('c.delete'), danger: true });
     if (!ok) return;
     await deletePartnerTx(tx.id);
     sheet.close();
+    toast(t('pp.deleted'));
+  });
+}
+
+/** Older non-withdrawal operation or identical copy: count as withdrawal, confirm, archive or restore. */
+function openReview(tx) {
+  const isWd = tx.type === PARTNER_TYPE;
+  const sheet = openSheet({
+    title: tx.archived ? t('pp.archivedOne') : t('pp.reviewOne'),
+    body: html`<div class="stack-sm">
+      <div class="panel panel--pad"><div class="row row--between"><span><span class="tag tag--warn">${typeLabel(tx)}</span> ${fmtDate(tx.date, { weekday: true })}</span><b class="num">${formatAmount(tx.amount)}</b></div>
+        ${tx.note ? html`<p class="muted" style="font-size:var(--fs-12);margin:6px 0 0">${tx.note}</p>` : ''}</div>
+      <p class="field__hint">${tx.archived ? t('pp.archivedHint') : isWd ? t('pp.dupHint') : t('pp.pLegacyHint')}</p>
+    </div>`,
+    foot: html`${tx.archived
+      ? html`<button type="button" class="btn btn--ghost" data-close>${t('c.cancel')}</button><button type="button" class="btn btn--primary" data-act="restore">${t('pp.restore')}</button>`
+      : html`<button type="button" class="btn btn--ghost" data-act="archive">${t('pp.archive1')}</button><button type="button" class="btn btn--primary" data-act="${isWd ? 'real' : 'withdrawal'}">${isWd ? t('pp.notDup') : t('pp.toWithdrawal')}</button>`}`,
+  });
+  sheet.el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    const next = { ...tx };
+    if (act === 'restore') delete next.archived;
+    if (act === 'archive') {
+      const ok = await confirmDialog({ title: t('pp.archive1'), body: t('pp.archiveBody'), confirm: t('pp.archive1') });
+      if (!ok) return;
+      next.archived = true;
+    }
+    if (act === 'withdrawal') {
+      const ok = await confirmDialog({ title: t('pp.toWithdrawal'), body: t('pp.convertBody'), confirm: t('c.save') });
+      if (!ok) return;
+      next.previousType = tx.type;
+      next.type = PARTNER_TYPE;
+      next.amount = Math.abs(tx.amount);
+    }
+    if (act === 'real') next.notDuplicate = true;
+    await savePartnerTx(next);
+    sheet.close();
+    toast(t('set.saved'));
   });
 }

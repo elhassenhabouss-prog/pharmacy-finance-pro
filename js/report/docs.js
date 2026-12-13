@@ -12,7 +12,7 @@ const fmtA = (v) => formatAmount(v).replace(/\u202f/g, '\u00a0');
 import { filterRange, groupBy, summarize, previousWindow, expensesByTitle, sortAsc } from '../core/accounting.js';
 import { periodFigures, bankForDate } from '../core/collections.js';
 import { todayISO } from '../core/dates.js';
-import { staffLedger, partnerLedger, balanceSide } from '../core/ledgers.js';
+import { staffPeriod, salaryFor, partnerWithdrawals, partnersTotals } from '../core/people.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = { cash: '#2E7D4F', bank: '#2C6CB0', exp: '#B86E22', brand: '#102B25', neg: '#B23B2A', grid: '#ECE9E0', muted: '#6B7571' };
@@ -347,107 +347,131 @@ function lastDay(iso) {
   return `${iso.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
 }
 
-function balanceBanner(k, value, keys) {
-  const side = balanceSide(value);
-  return { html: `<div class="rp-sec"><div class="rp-balance ${side === 'against' ? 'rp-balance--against' : ''}">
-    <div><span>${esc(k.T('st.closing'))}</span><p>${esc(k.T(keys[side]))}</p></div><b>${k.N(Math.abs(value))} <small>${k.cur}</small></b></div></div>` };
-}
+// ---------------- staff and partners (v3.4: salaries, payments, advances; withdrawals only) ----------------
 
-/** Employee statement between two dates (whole months: salary accrues per month). */
+const monthOf = (d) => (d ? d.slice(0, 7) : null);
+const accBlock = (items) => ({ html: `<div class="rp-sec"><div class="rp-acc" style="grid-template-columns:repeat(${items.length},1fr)">${items.map(([l, v]) => `<div><span>${esc(l)}</span><b>${v}</b></div>`).join('')}</div></div>` });
+const statusTxt = (k, s) => `<span class="rp-tag ${s === 'full' ? 'rp-tag--cash' : s === 'partial' ? 'rp-tag--exp' : 'rp-tag--neg'}">${esc(k.T('pp.status.' + s))}</span>`;
+
+/** Employee statement: salary, paid, remaining, advances per month, then payments and advances. */
 export function staffStatementDoc(emp, from, to, lang) {
   const k = kit(lang);
-  const fromM = from ? from.slice(0, 7) : null;
-  // salary accrues only up to the current month (or the latest month with a transaction)
-  const cap = state.staffTransactions.filter((x) => x.employeeId === emp.id)
-    .reduce((m, x) => { const k = x.month || x.date.slice(0, 7); return k > m ? k : m; }, todayISO().slice(0, 7));
-  const toM = to && to.slice(0, 7) < cap ? to.slice(0, 7) : cap;
-  const L = staffLedger(emp, state.staffTransactions, fromM, toM);
+  emp = emp && emp.id ? emp : { id: '', name: '—' };
+  const txs = state.staffTransactions || [];
+  const nowM = todayISO().slice(0, 7);
+  const toM = monthOf(to) || nowM;
+  const P = staffPeriod(emp, txs, monthOf(from), toM, nowM);
   const doc = baseDoc(k, k.T('rep.empStatement'), periodTitle(k, from, to), '');
   const B = doc.blocks;
-  B.push({ html: `<div class="rp-sec"><div class="rp-acc">
-    <div><span>${esc(k.T('f.name'))}</span><b>${esc(emp.name)}</b></div>
-    <div><span>${esc(k.T('f.role'))}</span><b>${esc(emp.role || '—')}</b></div>
-    <div><span>${esc(k.T('f.salary'))}</span><b>${k.N(emp.monthlySalary || 0)}</b></div>
-    <div><span>${esc(k.T('st.period'))}</span><b>${periodTitle(k, from, to)}</b></div></div></div>` });
-  B.push({ html: `<div class="rp-sec"><div class="rp-kpis rp-kpis--5">
-    ${kpi(k.T('st.opening'), k.N(L.opening), 'rp-kpi--brand')}
-    ${kpi(k.T('st.dues'), k.N(L.due), '', esc(`${k.T('f.salary')} ${fmtA(L.salary)}`))}
-    ${kpi(k.T('st.payments'), k.N(L.payment + L.settlement), 'rp-kpi--cash', L.settlement ? esc(`${k.T('st.settlements')} ${fmtA(L.settlement)}`) : '')}
-    ${kpi(k.T('st.advances'), k.N(L.advance), 'rp-kpi--exp')}
-    ${kpi(k.T('st.closing'), k.N(L.closing), 'rp-kpi--total')}
+  B.push(accBlock([
+    [k.T('f.name'), esc(emp.name)],
+    [k.T('f.role'), esc(emp.role || '—')],
+    [k.T('pp.salary'), k.N(salaryFor(emp, toM > nowM ? nowM : toM))],
+    [k.T('st.period'), periodTitle(k, from, to)],
+  ]));
+  B.push({ html: `<div class="rp-sec"><div class="rp-kpis">
+    ${kpi(k.T('pp.salaries'), k.N(P.salary), 'rp-kpi--brand', esc(k.T('pp.monthsN', { n: P.months.length })))}
+    ${kpi(k.T('pp.paid'), k.N(P.paid), 'rp-kpi--cash')}
+    ${kpi(k.T('pp.advances'), k.N(P.advance), 'rp-kpi--exp')}
+    ${kpi(k.T('pp.remaining'), k.N(P.remaining), 'rp-kpi--total')}
+  </div></div>` });
+  if (P.months.length) B.push({ table: {
+    title: k.T('pp.archive'),
+    cols: [{ label: k.T('f.month') }, { label: k.T('pp.salary'), num: true }, { label: k.T('pp.paid'), num: true }, { label: k.T('pp.advance'), num: true }, { label: k.T('pp.remaining'), num: true }, { label: k.T('pp.statusH') }],
+    rows: [...P.months].reverse().map((m) => ({ cells: [esc(k.M(m.month)), k.N(m.salary), k.N(m.paid), k.N(m.advance), k.N(m.remaining), statusTxt(k, m.status)] })),
+    total: { cells: [esc(k.T('rep.total')), k.N(P.salary), k.N(P.paid), k.N(P.advance), k.N(P.remaining), ''] },
+  } });
+  const opRows = (list, withMonth) => list.map((x) => ({
+    cells: [esc(k.D(x.date, { short: true })), ...(withMonth ? [esc(k.M(x.month || monthOf(x.date), true))] : []), esc(x.note || ''), k.N(x.amount)],
+    cellCls: withMonth ? [null, null, 'wrap sub'] : [null, 'wrap sub'],
+  }));
+  B.push({ table: {
+    title: k.T('pp.payments'),
+    cols: [{ label: k.T('f.date') }, { label: k.T('pp.payMonth') }, { label: k.T('f.note') }, { label: k.T('f.amount'), num: true }],
+    rows: P.payments.length ? opRows(P.payments, true) : [{ cells: ['', esc(k.T('st.noTx')), '', ''] }],
+    total: { cells: [esc(k.T('rep.total')), '', '', k.N(P.paid)] },
+  } });
+  B.push({ table: {
+    title: k.T('pp.advances'),
+    cols: [{ label: k.T('f.date') }, { label: k.T('f.note') }, { label: k.T('f.amount'), num: true }],
+    rows: P.advances.length ? opRows(P.advances, false) : [{ cells: ['', esc(k.T('st.noTx')), ''] }],
+    total: { cells: [esc(k.T('rep.total')), '', k.N(P.advance)] },
+  } });
+  if (P.adjust) B.push({ html: `<p class="rp-note">${esc(k.T('pp.adjustNote', { amount: fmtA(P.adjust) }))}</p>` });
+  return doc;
+}
+
+/** All staff over whole months: salaries, paid, advances, remaining per employee, grand totals. */
+export function staffTeamDoc(from, to, lang) {
+  const k = kit(lang);
+  const txs = state.staffTransactions || [];
+  const nowM = todayISO().slice(0, 7);
+  const toM = monthOf(to) || nowM;
+  const rows = (state.employees || [])
+    .map((e) => ({ e, P: staffPeriod(e, txs, monthOf(from), toM, nowM) }))
+    .filter(({ P }) => P.months.some((m) => m.active || m.txs.length))
+    .sort((a, b) => a.e.name.localeCompare(b.e.name));
+  const sumK = (key) => rows.reduce((s, r) => s + Math.round(r.P[key] * 100), 0) / 100;
+  const tot = { salary: sumK('salary'), paid: sumK('paid'), advance: sumK('advance'), remaining: sumK('remaining') };
+  const doc = baseDoc(k, k.T('pp.teamPdf'), periodTitle(k, from, to), esc(k.T('pp.employeesN', { n: rows.length })));
+  const B = doc.blocks;
+  B.push({ html: `<div class="rp-sec"><div class="rp-kpis">
+    ${kpi(k.T('pp.totalSalaries'), k.N(tot.salary), 'rp-kpi--brand')}
+    ${kpi(k.T('pp.paid'), k.N(tot.paid), 'rp-kpi--cash')}
+    ${kpi(k.T('pp.advances'), k.N(tot.advance), 'rp-kpi--exp')}
+    ${kpi(k.T('pp.remaining'), k.N(tot.remaining), 'rp-kpi--total')}
   </div></div>` });
   B.push({ table: {
-    title: k.T('rep.summary'),
-    cols: [{ label: k.T('st.desc') }, { label: k.T('f.amount'), num: true }],
-    rows: [
-      [k.T('st.opening'), L.opening],
-      [`${k.T('f.salary')} (${k.T('st.months')}: ${L.months})`, L.salary],
-      [k.T('st.bonuses'), L.bonus],
-      [k.T('st.deductions'), -L.deduction],
-      [k.T('st.payments'), -L.payment],
-      [k.T('st.advances'), -L.advance],
-      [k.T('st.settlements'), -L.settlement],
-    ].map(([a, v]) => ({ cells: [esc(a), k.N(v)] })),
-    total: { cells: [esc(k.T('st.closing')), k.N(L.closing)] },
+    title: k.T('pp.salaries'),
+    cols: [{ label: k.T('f.name') }, { label: k.T('f.role') }, { label: k.T('pp.salary'), num: true }, { label: k.T('pp.paid'), num: true }, { label: k.T('pp.advance'), num: true }, { label: k.T('pp.remaining'), num: true }],
+    rows: rows.map(({ e, P }) => ({ cells: [`<b>${esc(e.name)}</b>`, esc(e.role || '—'), k.N(P.salary), k.N(P.paid), k.N(P.advance), k.N(P.remaining)], cellCls: [null, 'sub'] })),
+    total: { cells: [esc(k.T('rep.total')), '', k.N(tot.salary), k.N(tot.paid), k.N(tot.advance), k.N(tot.remaining)] },
   } });
-  B.push(balanceBanner(k, L.closing, { for: 'st.empFor', against: 'st.empAgainst', zero: 'st.empZero' }));
-  if (L.advance) B.push({ html: `<p class="rp-note" style="margin:-8px 0 14px">${esc(k.T('st.advanceNote'))}</p>` });
+  const adjust = sumK('adjust');
+  if (adjust) B.push({ html: `<p class="rp-note">${esc(k.T('pp.adjustNoteTeam', { amount: fmtA(adjust) }))}</p>` });
+  return doc;
+}
+
+/** Partner withdrawals statement. */
+export function partnerStatementDoc(partner, from, to, lang) {
+  const k = kit(lang);
+  const W = partnerWithdrawals(partner, state.partnerTransactions || [], from || null, to || null);
+  const doc = baseDoc(k, k.T('pp.wdStatement'), periodTitle(k, from, to), '');
+  const B = doc.blocks;
+  B.push(accBlock([
+    [k.T('f.name'), esc(partner.name)],
+    [k.T('st.period'), periodTitle(k, from, to)],
+    [k.T('pp.opsN'), `<span class="n">${W.count}</span>`],
+    [k.T('pp.totalWithdrawals'), k.N(W.total)],
+  ]));
   B.push({ table: {
-    title: k.T('st.tx'),
-    cols: [{ label: k.T('f.date') }, { label: k.T('st.desc') }, { label: k.T('f.note') }, { label: k.T('st.plus'), num: true }, { label: k.T('st.minus'), num: true }, { label: k.T('st.running'), num: true }],
-    rows: [
-      { cells: ['', `<b>${esc(k.T('st.opening'))}</b>`, '', '', '', k.N(L.opening)] },
-      ...L.rows.map((r) => ({
-        cells: [
-          esc(r.kind === 'salary' ? k.M(r.month, true) : k.D(r.date, { short: true })),
-          r.kind === 'salary' ? esc(k.T('st.salaryOf', { m: k.M(r.month) })) : `<span class="rp-tag ${tagFor(r.type)}">${esc(k.T('staff.type.' + r.type))}</span>${r.month ? ` <span style="color:#6B7571;font-size:9px">${esc(k.M(r.month, true))}</span>` : ''}`,
-          esc(r.note || ''),
-          r.credit ? k.N(r.credit) : '',
-          r.debit ? k.N(r.debit) : '',
-          k.N(r.balance),
-        ],
-        cellCls: [null, null, 'wrap sub'],
-      })),
-    ],
-    total: { cells: [esc(k.T('st.closing')), '', '', k.N(L.salary + L.bonus), k.N(L.deduction + L.payment + L.advance + L.settlement), k.N(L.closing)] },
+    title: k.T('pp.wdHistory'),
+    cols: [{ label: k.T('f.date') }, { label: k.T('f.note') }, { label: k.T('f.amount'), num: true }],
+    rows: W.list.length
+      ? [...W.list].reverse().map((x) => ({ cells: [esc(k.D(x.date, { short: true })), esc(x.note || ''), k.N(x.amount)], cellCls: [null, 'wrap sub'] }))
+      : [{ cells: ['', esc(k.T('pp.noWithdrawals')), ''] }],
+    total: { cells: [esc(k.T('rep.total')), '', k.N(W.total)] },
   } });
   return doc;
 }
 
-function tagFor(type) {
-  return { payment: 'rp-tag--cash', settlement: 'rp-tag--cash', advance: 'rp-tag--exp', bonus: 'rp-tag--brand', deduction: 'rp-tag--neg', contribution: 'rp-tag--cash', profit: 'rp-tag--bank', withdrawal: 'rp-tag--exp', adjust: '' }[type] || '';
-}
-
-/** Partner statement between two dates. */
-export function partnerStatementDoc(partner, from, to, lang) {
+/** All partners: withdrawals per partner and the grand total. */
+export function partnersTeamDoc(from, to, lang) {
   const k = kit(lang);
-  const L = partnerLedger(partner, state.partnerTransactions, from, to);
-  const doc = baseDoc(k, k.T('rep.partnerStatement'), periodTitle(k, from, to), '');
+  const all = partnersTotals(state.partners || [], state.partnerTransactions || [], from || null, to || null);
+  const doc = baseDoc(k, k.T('pp.partnersPdf'), periodTitle(k, from, to), esc(k.T('pp.partnersN', { n: all.rows.length })));
   const B = doc.blocks;
-  B.push({ html: `<div class="rp-sec"><div class="rp-acc">
-    <div><span>${esc(k.T('f.name'))}</span><b>${esc(partner.name)}</b></div>
-    <div><span>${esc(k.T('f.share'))}</span><b>${partner.share !== null && partner.share !== undefined ? `<span class="n">${esc(String(partner.share))}%</span>` : '—'}</b></div>
-    <div><span>${esc(k.T('st.openingField'))}</span><b>${k.N(partner.openingBalance || 0)}</b></div>
-    <div><span>${esc(k.T('st.period'))}</span><b>${periodTitle(k, from, to)}</b></div></div></div>` });
-  B.push({ html: `<div class="rp-sec"><div class="rp-kpis rp-kpis--5">
-    ${kpi(k.T('st.opening'), k.N(L.opening), 'rp-kpi--brand')}
-    ${kpi(k.T('st.deposits'), k.N(L.contribution), 'rp-kpi--cash', L.profit ? esc(`${k.T('st.profits')} ${fmtA(L.profit)}`) : '')}
-    ${kpi(k.T('st.withdrawals'), k.N(L.withdrawal), 'rp-kpi--exp')}
-    ${kpi(k.T('st.adjustments'), k.N(L.adjust), L.adjust < 0 ? 'rp-kpi--neg' : '')}
-    ${kpi(k.T('st.closing'), k.N(L.closing), 'rp-kpi--total')}
+  B.push({ html: `<div class="rp-sec"><div class="rp-kpis rp-kpis--3">
+    ${kpi(k.T('pp.partnersH'), `<span class="n">${all.rows.length}</span>`, 'rp-kpi--brand')}
+    ${kpi(k.T('pp.opsN'), `<span class="n">${all.count}</span>`)}
+    ${kpi(k.T('pp.totalWithdrawals'), k.N(all.total), 'rp-kpi--total')}
   </div></div>` });
-  B.push(balanceBanner(k, L.closing, { for: 'st.pFor', against: 'st.pAgainst', zero: 'st.pZero' }));
   B.push({ table: {
-    title: k.T('st.tx'),
-    cols: [{ label: k.T('f.date') }, { label: k.T('f.type') }, { label: k.T('f.note') }, { label: k.T('st.plus'), num: true }, { label: k.T('st.minus'), num: true }, { label: k.T('st.running'), num: true }],
-    rows: [
-      { cells: ['', `<b>${esc(k.T('st.opening'))}</b>`, '', '', '', k.N(L.opening)] },
-      ...L.rows.map((r) => ({
-        cells: [esc(k.D(r.date, { short: true })), `<span class="rp-tag ${tagFor(r.type)}">${esc(k.T('partners.type.' + r.type))}</span>`, esc(r.note || ''), r.credit ? k.N(r.credit) : '', r.debit ? k.N(r.debit) : '', k.N(r.balance)],
-        cellCls: [null, null, 'wrap sub'],
-      })),
-    ],
-    total: { cells: [esc(k.T('st.closing')), '', '', k.N(L.credit), k.N(L.debit), k.N(L.closing)] },
+    title: k.T('pp.withdrawalsH'),
+    cols: [{ label: k.T('f.name') }, { label: k.T('pp.opsN'), num: true }, { label: k.T('f.amount'), num: true }],
+    rows: [...all.rows].sort((a, b) => b.total - a.total || a.partner.name.localeCompare(b.partner.name))
+      .map((r) => ({ cells: [`<b>${esc(r.partner.name)}</b>`, `<span class="n">${r.count}</span>`, k.N(r.total)] })),
+    total: { cells: [esc(k.T('rep.total')), `<span class="n">${all.count}</span>`, k.N(all.total)] },
   } });
   return doc;
 }

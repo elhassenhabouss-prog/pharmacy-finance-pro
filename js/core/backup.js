@@ -6,7 +6,7 @@ import { toCents, fromCents } from './money.js';
 
 export const APP_ID = 'pharmacy-accountant-pwa';
 export const APP_NAME = 'محاسب الصيدلية | Comptable de Pharmacie';
-export const APP_VERSION = '3.3.0';
+export const APP_VERSION = '3.4.0';
 export const SCHEMA_VERSION = 3;
 
 /** Largest accepted bank-app logo, as a data-URL string (≈ 300 KB of image). */
@@ -190,6 +190,11 @@ export async function inspectBackup(raw) {
     startMonth: /^\d{4}-\d{2}$/.test(e.startMonth || '') ? e.startMonth : (e.createdAt || nowISO()).slice(0, 7),
     endMonth: /^\d{4}-\d{2}$/.test(e.endMonth || '') ? e.endMonth : null,
     active: e.active !== false,
+    // v3.4 (optional): start date, salary history per month, photo. Older backups have none of
+    // these keys; leaving `photo` out lets the import keep the photo already on the device.
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(e.startDate || '') ? { startDate: e.startDate } : {}),
+    ...(Array.isArray(e.salaryHistory) ? { salaryHistory: e.salaryHistory.filter((h) => h && /^\d{4}-\d{2}$/.test(h.from) && numLike(h.amount)).map((h) => ({ from: h.from, amount: N(h.amount) })) } : {}),
+    ...('photo' in e ? { photo: isLogoDataURL(e.photo) ? e.photo : null } : {}),
     createdAt: e.createdAt || nowISO(),
     updatedAt: e.updatedAt || e.createdAt || nowISO(),
   }));
@@ -213,6 +218,9 @@ export async function inspectBackup(raw) {
     date: t.date,
     month: /^\d{4}-\d{2}$/.test(t.month || '') ? t.month : t.date.slice(0, 7),
     note: t.note ? String(t.note) : '',
+    ...(t.archived === true ? { archived: true } : {}),
+    ...(t.notDuplicate === true ? { notDuplicate: true } : {}),
+    ...(['bonus', 'deduction', 'settlement'].includes(t.previousType) ? { previousType: t.previousType } : {}),
     createdAt: t.createdAt || nowISO(),
     updatedAt: t.updatedAt || t.createdAt || nowISO(),
   }));
@@ -225,6 +233,7 @@ export async function inspectBackup(raw) {
     note: p.note ? String(p.note) : '',
     share: numLike(p.share) ? Math.max(0, Math.min(100, Number(p.share))) : null,
     openingBalance: numLike(p.openingBalance) ? N(p.openingBalance) : 0,
+    ...('photo' in p ? { photo: isLogoDataURL(p.photo) ? p.photo : null } : {}),
     createdAt: p.createdAt || nowISO(),
     updatedAt: p.updatedAt || p.createdAt || nowISO(),
   }));
@@ -247,6 +256,8 @@ export async function inspectBackup(raw) {
       amount: type === 'adjust' ? n : Math.abs(n),
       date: t.date,
       note: t.note ? String(t.note) : '',
+      ...(t.archived === true ? { archived: true } : {}),
+      ...(t.notDuplicate === true ? { notDuplicate: true } : {}),
       createdAt: t.createdAt || nowISO(),
       updatedAt: t.updatedAt || t.createdAt || nowISO(),
     };

@@ -1,5 +1,5 @@
 // Service worker: offline-first app shell, runtime cache for web fonts.
-const VERSION = 'cp-v3.3.0-2';
+const VERSION = 'cp-v3.4.0-1';
 const SHELL = [
   './',
   './index.html',
@@ -27,6 +27,7 @@ const SHELL = [
   './js/ui/chart.js',
   './js/ui/image.js',
   './js/core/collections.js',
+  './js/core/people.js',
   './js/report/engine.js',
   './js/report/pdf.js',
   './js/report/docs.js',
@@ -38,6 +39,7 @@ const SHELL = [
   './js/views/banks.js',
   './js/views/staff.js',
   './js/views/partners.js',
+  './js/views/people-ui.js',
   './js/views/analytics.js',
   './js/views/reports.js',
   './js/views/settings.js',

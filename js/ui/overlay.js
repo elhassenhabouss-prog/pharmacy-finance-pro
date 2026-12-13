@@ -132,4 +132,5 @@ export function toast(message, { type = 'ok', action = null, timeout = 3600 } = 
     el.querySelector('button').addEventListener('click', () => { action.fn(); remove(); });
   }
   setTimeout(remove, action ? Math.max(timeout, 6000) : timeout);
+  return { close: remove };
 }

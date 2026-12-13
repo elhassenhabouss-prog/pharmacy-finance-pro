@@ -74,8 +74,8 @@ export function statementRange(key, custom = {}) {
  * Statement sheet: choose the period and language, preview, then PDF / share / print.
  * build(from, to, lang) -> doc ; name(from, to, lang) -> filename
  */
-export function openStatementSheet({ title, build, name, period = 'thisMonth' }) {
-  const st = { period, lang: getLang(), from: startOfMonth(today()), to: today(), pages: null, dispose: null, seq: 0 };
+export function openStatementSheet({ title, build, name, period = 'thisMonth', custom = null }) {
+  const st = { period, lang: getLang(), from: custom?.from || startOfMonth(today()), to: custom?.to || today(), pages: null, dispose: null, seq: 0 };
   const controls = () => html`
     <div class="stack-sm">
       <div class="field"><span class="field__label">${t('st.period')}</span>

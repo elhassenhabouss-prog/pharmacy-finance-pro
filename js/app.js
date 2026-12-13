@@ -243,15 +243,20 @@ function renderBanner() {
 
 function registerSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  // Offer a downloaded update. Only the app files change: data in IndexedDB is never touched.
+  const offer = (w) => {
+    if (!w || !navigator.serviceWorker.controller) return;
+    toast(t('c.updateReady'), { action: { label: t('c.reload'), fn: () => { w.postMessage('skipWaiting'); } }, timeout: 30000 });
+  };
   navigator.serviceWorker.register('./sw.js').then((reg) => {
+    // an update downloaded earlier but not applied yet (the message was missed): offer it again
+    if (reg.waiting) offer(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
-      w?.addEventListener('statechange', () => {
-        if (w.state === 'installed' && navigator.serviceWorker.controller) {
-          toast(t('c.updateReady'), { action: { label: t('c.reload'), fn: () => { w.postMessage('skipWaiting'); } }, timeout: 15000 });
-        }
-      });
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); });
     });
+    // installed apps can stay open for days: look for a new version when they come back to the front
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) reg.update().catch(() => {}); });
   }).catch((e) => console.warn('SW', e));
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

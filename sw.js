@@ -1,5 +1,5 @@
 // Service worker: offline-first app shell, runtime cache for web fonts.
-const VERSION = 'cp-v3.4.0-1';
+const VERSION = 'cp-v3.4.0-2';
 const SHELL = [
   './',
   './index.html',
@@ -48,7 +48,8 @@ const SHELL = [
 const FONT_CACHE = 'cp-fonts-v2';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never mixes in files from the old one
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (e) => {

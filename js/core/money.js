@@ -46,15 +46,20 @@ export function parseAmount(input, { allowNegative = false, allowEmpty = false }
     const sign = term[0] === '-' ? -1 : 1;
     const body = term.replace(/^[+-]/, '');
     const n = parseSingle(body);
+    if (n === COMMA_DECIMAL) return { ok: false, error: 'err.comma' };
     if (n === null) return { ok: false, error: 'err.number' };
     cents += sign * Math.round(n * 100);
   }
   return validateNumber(fromCents(cents), allowNegative);
 }
 
+// The comma separates thousands ("10,745,970"). A comma that cannot be a thousands separator,
+// such as "12,50" (often a "12,500" with a digit deleted), is refused instead of being guessed.
+const COMMA_DECIMAL = Symbol('comma');
+
 function parseSingle(body) {
   if (!body) return null;
-  // "1,234,567.5" or "1.234.567,5" or "1234,5"
+  // "1,234,567.5" or "1.234.567,5" or "1,234,567"
   let b = body;
   const lastComma = b.lastIndexOf(',');
   const lastDot = b.lastIndexOf('.');
@@ -62,10 +67,9 @@ function parseSingle(body) {
     if (lastComma > lastDot) b = b.replace(/\./g, '').replace(',', '.');
     else b = b.replace(/,/g, '');
   } else if (lastComma > -1) {
-    const parts = b.split(',');
-    // a single comma followed by 1-2 digits is a decimal separator; otherwise grouping
-    if (parts.length === 2 && parts[1].length > 0 && parts[1].length <= 2) b = parts.join('.');
-    else b = parts.join('');
+    if (/^\d{1,3}(,\d{3})+$/.test(b)) b = b.replace(/,/g, '');
+    else if (/^\d+,\d{1,2}$/.test(b)) return COMMA_DECIMAL;
+    else return null;
   } else if (lastDot > -1) {
     const parts = b.split('.');
     if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && parts[0].length > 0)) {
@@ -95,8 +99,9 @@ export function normalizeDigits(s) {
 }
 
 /**
- * Format an amount with grouped thousands using a narrow no-break space,
- * which reads cleanly in both Arabic and French contexts.
+ * The one formatter for every amount on screen, in inputs and in reports:
+ * thousands separated by a comma, decimals (if any) after a point — 10,745,970 · 1,250.50.
+ * Display only: stored values and calculations are never formatted.
  */
 export function formatAmount(value, { decimals = 'auto', sign = false } = {}) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
@@ -105,17 +110,17 @@ export function formatAmount(value, { decimals = 'auto', sign = false } = {}) {
   const abs = Math.abs(cents);
   const intPart = Math.floor(abs / 100);
   const frac = abs % 100;
-  const grouped = String(intPart).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const grouped = String(intPart).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   let out = grouped;
   if (decimals === 2 || (decimals === 'auto' && frac !== 0)) {
-    out += ',' + String(frac).padStart(2, '0');
+    out += '.' + String(frac).padStart(2, '0');
   }
   if (neg) out = '−' + out;
   else if (sign && cents > 0) out = '+' + out;
   return out;
 }
 
-/** Compact form for chart axes: 1,2 M · 350 k */
+/** Compact form for chart axes: 1.2 M · 350 k */
 export function formatCompact(value) {
   const n = Number(value) || 0;
   const a = Math.abs(n);
@@ -126,7 +131,7 @@ export function formatCompact(value) {
   return s + String(Math.round(a));
 }
 function trim(x) {
-  return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10).toString().replace('.', ',');
+  return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10).toString();
 }
 
 /** Percentage change, null when the base is zero or missing. */

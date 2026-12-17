@@ -28,12 +28,12 @@ state.settings = { pharmacyName: 'Test' };
 const text = (doc) => doc.blocks.map((b) => b.html || JSON.stringify(b.table || '')).join(' ').replace(/[  ]/g, ' ');
 
 for (const [type, from, to] of [['daily', D, D], ['weekly', '2026-12-07', '2026-12-13'], ['monthly', '2026-12-01', '2026-12-31'], ['custom', '2026-12-10', D], ['annual', '2026-01-01', '2026-12-31']]) {
-  test(`${type} report shows 200 200 + 488 430 = 688 630`, () => {
+  test(`${type} report shows 200,200 + 488,430 = 688,630`, () => {
     for (const lang of ['ar', 'fr']) {
       const s = text(financialReport({ type, from, to, lang, banks: true, expenses: true }));
-      assert.match(s, /688 630/, `${type}/${lang} total`);
-      assert.match(s, /200 200/, `${type}/${lang} cash`);
-      assert.match(s, /488 430/, `${type}/${lang} apps`);
+      assert.match(s, /688,630/, `${type}/${lang} total`);
+      assert.match(s, /200,200/, `${type}/${lang} cash`);
+      assert.match(s, /488,430/, `${type}/${lang} apps`);
       assert.doesNotMatch(s, /rp-sign/, 'no signature or stamp block in v3.3');
     }
   });
@@ -43,8 +43,8 @@ test('older special movements are shown as "to review" and never added to a repo
   const before = state.bankAppEntries;
   state.bankAppEntries = [...before, { id: 'old1', date: D, appId: 'bankily', amount: 9999, type: 'out', kind: 'withdrawal' }];
   const s = text(financialReport({ type: 'daily', from: D, to: D, lang: 'fr', banks: true, expenses: true }));
-  assert.match(s, /688 630/);
-  assert.doesNotMatch(s, /698 629|9 999/);
+  assert.match(s, /688,630/);
+  assert.doesNotMatch(s, /698,629|9,999/);
   assert.match(s, /vérification/);
   state.bankAppEntries = before;
 });

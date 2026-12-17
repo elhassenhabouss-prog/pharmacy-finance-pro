@@ -6,6 +6,8 @@ import { setLang, t, getLang } from './i18n.js';
 import { html, render, esc, raw } from './ui/dom.js';
 import { icon, LOGO_SVG } from './ui/icons.js';
 import { closeAllSheets, toast } from './ui/overlay.js';
+import { formatAmount, parseAmount } from './core/money.js';
+import { watchAmounts } from './ui/fit.js';
 
 import * as home from './views/home.js';
 import * as entry from './views/entry.js';
@@ -199,7 +201,24 @@ function rerender() {
 }
 
 // ---------------- boot ----------------
+// Every amount field (inputmode=decimal) shows its value with the same comma grouping as the
+// rest of the app once the user leaves it: "12500" → "12,500". Display only; forms parse it back.
+function formatAmountFields() {
+  document.addEventListener('focusout', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || el.inputMode !== 'decimal' || el.readOnly || el.disabled) return;
+    const p = parseAmount(el.value, { allowEmpty: true, allowNegative: true });
+    if (!p.ok || p.value === null) return;
+    const next = formatAmount(p.value);
+    if (next === el.value) return;
+    el.value = next;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 async function boot() {
+  formatAmountFields();
+  watchAmounts();
   await load();
   setLang(state.settings.lang || 'ar');
   globalThis.__currency = state.settings.currency || 'MRU';

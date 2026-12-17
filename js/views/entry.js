@@ -236,10 +236,8 @@ export function mount({ root, params, query }) {
     }
   }));
   offs.push(on(root, 'focusin', 'input[inputmode=decimal]', (e, el) => {
-    // show the raw digits while editing for easy correction
+    // keep the comma-grouped amount while editing; select it so typing replaces it
     if (el.readOnly) return;
-    const p = parseAmount(el.value, { allowEmpty: true });
-    if (p.ok && p.value !== null && !/[+\-]/.test(el.value)) el.value = String(p.value).replace('.', ',');
     requestAnimationFrame(() => { try { el.select(); } catch {} });
   }));
   offs.push(on(root, 'keydown', 'input', (e, el) => {

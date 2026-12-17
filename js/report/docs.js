@@ -7,8 +7,8 @@ import { t, fmtDate, fmtMonth, fmtDateTime } from '../i18n.js';
 import { LOGO_SVG } from '../ui/icons.js';
 import { formatAmount, formatCompact, pctChange } from '../core/money.js';
 
-// Reports use a full no-break space between digit groups: the narrow one nearly vanishes at print sizes.
-const fmtA = (v) => formatAmount(v).replace(/\u202f/g, '\u00a0');
+// Reports use the same central formatter as the screens (comma between digit groups).
+const fmtA = (v) => formatAmount(v);
 import { filterRange, groupBy, summarize, previousWindow, expensesByTitle, sortAsc } from '../core/accounting.js';
 import { periodFigures, bankForDate } from '../core/collections.js';
 import { todayISO } from '../core/dates.js';

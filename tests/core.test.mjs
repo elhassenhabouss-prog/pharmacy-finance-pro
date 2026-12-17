@@ -22,7 +22,7 @@ test('formula: result = current + expenses − yesterday', () => {
 
 test('large numbers stay exact', () => {
   assert.equal(computeResult(999_999_999_999, 1, 999_999_999_000), 1000);
-  assert.equal(formatAmount(1234567890.5), '1 234 567 890,50');
+  assert.equal(formatAmount(1234567890.5), '1,234,567,890.50');
   assert.equal(parseAmount(String(MAX_AMOUNT * 10)).ok, false);
 });
 
@@ -30,12 +30,14 @@ test('parseAmount accepts the ways people type money', () => {
   const v = (s) => parseAmount(s).value;
   assert.equal(v('214500'), 214500);
   assert.equal(v('214 500'), 214500);
-  assert.equal(v('214 500'), 214500);
+  assert.equal(v('214 500'), 214500);
   assert.equal(v('٢١٤٥٠٠'), 214500);
   assert.equal(v('214,500'), 214500);
   assert.equal(v('214.500'), 214500);
   assert.equal(v('1.234.567'), 1234567);
-  assert.equal(v('1 250,5'), 1250.5);
+  assert.equal(v('1,250.5'), 1250.5);
+  assert.equal(v('10,745,970'), 10745970);
+  assert.equal(v('1.234,5'), 1234.5);
   assert.equal(v('1250.75'), 1250.75);
   assert.equal(v('2700+700+400'), 3800);
   assert.equal(v('5000-1200'), 3800);
@@ -50,6 +52,8 @@ test('parseAmount rejects invalid input with a reason', () => {
   assert.equal(parseAmount('100-500').error, 'err.negative');
   assert.equal(parseAmount('1.005').ok, true); // grouping "1.005" = 1005
   assert.equal(parseAmount('1,005').value, 1005);
+  assert.equal(parseAmount('12,50').error, 'err.comma'); // never guessed: could be 12,500 missing a digit
+  assert.equal(parseAmount('1,2345').error, 'err.number');
   assert.equal(parseAmount('++5').ok, false);
   assert.equal(parseAmount('NaN').ok, false);
   assert.equal(parseAmount('Infinity').ok, false);
@@ -58,11 +62,16 @@ test('parseAmount rejects invalid input with a reason', () => {
 
 test('formatting', () => {
   assert.equal(formatAmount(0), '0');
-  assert.equal(formatAmount(-1500), '−1 500');
-  assert.equal(formatAmount(1500, { sign: true }), '+1 500');
+  // the examples asked for, and a round trip through an amount field
+  for (const [n, txt] of [[10745970, '10,745,970'], [3210630, '3,210,630'], [7535340, '7,535,340'], [3037520, '3,037,520'], [767569, '767,569'], [999, '999'], [1000, '1,000'], [1250.5, '1,250.50']]) {
+    assert.equal(formatAmount(n), txt);
+    assert.equal(parseAmount(txt).value, n);
+  }
+  assert.equal(formatAmount(-1500), '−1,500');
+  assert.equal(formatAmount(1500, { sign: true }), '+1,500');
   assert.equal(formatAmount(null), '—');
   assert.equal(formatAmount(NaN), '—');
-  assert.equal(formatCompact(1_250_000), '1,3 M');
+  assert.equal(formatCompact(1_250_000), '1.3 M');
   assert.equal(formatCompact(350_000), '350 k');
   assert.equal(pctChange(110, 100), 10);
   assert.equal(pctChange(5, 0), null);

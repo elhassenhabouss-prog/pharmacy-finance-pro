@@ -39,7 +39,7 @@ const ar = {
   'warn.gap': 'توجد {days} أيام غير مسجلة بعد {date}.',
   'warn.unusual': 'النتيجة بعيدة جدًا عن المتوسط ({avg}).',
 
-  'err.required': 'هذا الحقل مطلوب', 'err.number': 'أدخل رقمًا صحيحًا', 'err.negative': 'لا يمكن أن يكون المبلغ سالبًا',
+  'err.required': 'هذا الحقل مطلوب', 'err.number': 'أدخل رقمًا صحيحًا', 'err.comma': 'الفاصلة (,) تفصل الآلاف. للكسور استعمل النقطة (.)', 'err.negative': 'لا يمكن أن يكون المبلغ سالبًا',
   'err.tooLarge': 'المبلغ كبير جدًا', 'err.decimals': 'رقمان عشريان كحد أقصى', 'err.date': 'تاريخ غير صالح',
   'err.futureDate': 'لا يمكن تسجيل يوم في المستقبل', 'err.duplicateDay': 'هذا اليوم مسجّل مسبقًا', 'err.zeroExpense': 'مبلغ المصروف لا يكون صفرًا',
   'err.tooLong': 'النص طويل جدًا', 'err.generic': 'حدث خطأ غير متوقع', 'err.storage': 'تعذّر الحفظ في ذاكرة الجهاز',
@@ -159,7 +159,7 @@ const fr = {
   'warn.gap': '{days} jour(s) non saisi(s) après le {date}.',
   'warn.unusual': 'Résultat très éloigné de la moyenne ({avg}).',
 
-  'err.required': 'Champ obligatoire', 'err.number': 'Saisissez un nombre valide', 'err.negative': 'Le montant ne peut pas être négatif',
+  'err.required': 'Champ obligatoire', 'err.number': 'Saisissez un nombre valide', 'err.comma': 'La virgule (,) sépare les milliers. Pour les décimales, utilisez le point (.)', 'err.negative': 'Le montant ne peut pas être négatif',
   'err.tooLarge': 'Montant trop élevé', 'err.decimals': 'Deux décimales au maximum', 'err.date': 'Date invalide',
   'err.futureDate': 'Impossible de saisir une date future', 'err.duplicateDay': 'Cette journée existe déjà', 'err.zeroExpense': 'Une dépense ne peut pas être nulle',
   'err.tooLong': 'Texte trop long', 'err.generic': 'Une erreur inattendue est survenue', 'err.storage': 'Échec de l’enregistrement local',

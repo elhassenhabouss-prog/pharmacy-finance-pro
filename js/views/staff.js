@@ -181,7 +181,7 @@ function mountDetail({ root, params }) {
 
       <section class="section">
         <div class="section__head"><h2 class="section__title">${t('pp.archive')}</h2><span class="section__note">${t('pp.monthsN', { n: arc.rows.length })}</span></div>
-        <div class="panel panel--flush"><table class="ptable">
+        <div class="panel panel--flush ptable-wrap"><table class="ptable">
           <thead><tr><th>${t('f.month')}</th><th>${t('pp.salary')}</th><th>${t('pp.paid')}</th><th>${t('pp.remaining')}</th><th>${t('pp.advance')}</th></tr></thead>
           <tbody>${archRows.map((r) => html`<tr data-arch="${r.month}" class="${r.month === d.month ? 'is-sel' : ''}">
             <td><span class="ptable__m">${fmtMonth(r.month, undefined, true)}</span><i class="pdot pdot--${r.status}" title="${t('pp.status.' + r.status)}"></i></td>
